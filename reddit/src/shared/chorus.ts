@@ -20,7 +20,8 @@ export type Guess = { key: string; label: string; hit: boolean; rank: number | n
 export const TARGET = 5; // answers to find
 export const EXTRA_GUESSES = 2; // budget = target + 2 (as on the web)
 export const PRIOR_K = 10; // with 10 voters the subreddit and the seed count half each; with 40, the seed is 20 %
-export const MIN_SUPPORT = 3; // an answer the seed doesn't know needs 3 different voters to enter the top 5
+export const MIN_SUPPORT = 3; // an answer the seed doesn't know needs 3 different voters…
+export const MIN_SHARE = 0.05; // …and at least 5 % of all voters, so a small group can't plant an answer they know
 export const MAX_ANSWER_LEN = 20;
 
 const DAY_MS = 86_400_000;
@@ -141,7 +142,7 @@ export function suggestionToPrompt(question: string, answers: string[]): Prompt 
 
 /**
  * The answer key for a puzzle: seed shares blended with the subreddit's vote shares, weight PRIOR_K / (PRIOR_K + voters)
- * on the seed. Answers the seed doesn't know need MIN_SUPPORT voters. Ties keep the seed order.
+ * on the seed. Answers the seed doesn't know need MIN_SUPPORT voters and MIN_SHARE of all voters. Ties keep the seed order.
  */
 export function buildSnapshot(prompt: Prompt, tally: VoteTally): Snapshot {
   const seedTotal = prompt.o.reduce((s, o) => s + o.w, 0) || 1;
@@ -153,7 +154,7 @@ export function buildSnapshot(prompt: Prompt, tally: VoteTally): Snapshot {
   for (const [k, c] of Object.entries(tally.counts)) {
     const r = rows.get(k);
     if (r) r.votes = c;
-    else if (c >= MIN_SUPPORT) rows.set(k, { k, l: tally.labels[k] ?? titleCase(k), seed: 0, votes: c, order: extraOrder++ });
+    else if (c >= Math.max(MIN_SUPPORT, Math.ceil(MIN_SHARE * voters))) rows.set(k, { k, l: tally.labels[k] ?? titleCase(k), seed: 0, votes: c, order: extraOrder++ });
   }
   const share = (r: { seed: number; votes: number }) => alpha * r.seed + (voters > 0 ? (1 - alpha) * (r.votes / voters) : 0);
   const sorted = [...rows.values()].sort((a, b) => share(b) - share(a) || b.votes - a.votes || a.order - b.order);

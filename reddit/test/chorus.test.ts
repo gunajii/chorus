@@ -96,3 +96,11 @@ test('a miss just off the board says where it ranked', () => {
   assert.equal(offBoard(s, 'olive'), null);
   assert.equal(offBoard({ ...s, rest: undefined }, 'pineapple'), null); // snapshots saved before this change
 });
+
+test('a planted answer needs 5 % of all voters, not just 3 friends', () => {
+  const counts: Record<string, number> = { banana: 3, pepperoni: 97 };
+  const big = buildSnapshot(pizza, { counts, labels: { banana: 'Banana' }, voters: 100 });
+  assert.ok(!big.ranked.some((r) => r.k === 'banana') && !(big.rest ?? []).some((r) => r.k === 'banana'));
+  const small = buildSnapshot(pizza, { counts: { banana: 3, cheese: 7 }, labels: { banana: 'Banana' }, voters: 10 });
+  assert.ok([...small.ranked, ...(small.rest ?? [])].some((r) => r.k === 'banana'));
+});
