@@ -1,16 +1,24 @@
 import { Hono } from 'hono';
 import { context, reddit } from '@devvit/web/server';
-import type { ErrorResponse, GuessRequest, GuessResponse, IdeasResponse, LeaderboardResponse, StateResponse, SuggestRequest, VoteRequest } from '../../shared/api';
-import { buildState, guess, ideas, leaderboard, removeIdea, suggest, today, upvote, vote } from '../core/game';
+import type { ArchiveResponse, ErrorResponse, FastFinishRequest, FastState, GuessRequest, GuessResponse, IdeasResponse, LeaderboardResponse, StateResponse, SuggestRequest, VoteRequest } from '../../shared/api';
+import { fastFinish, fastLeaderboard, fastStart, fastState } from '../core/fast';
+import { archive, buildState, guess, ideas, leaderboard, removeIdea, suggest, today, upvote, vote } from '../core/game';
 
 export const api = new Hono();
 
 const err = (message: string): ErrorResponse => ({ status: 'error', message });
 
+const dayParam = (v: unknown): number | undefined => {
+  const d = typeof v === 'number' ? v : typeof v === 'string' && v !== '' ? Number(v) : NaN;
+  return Number.isInteger(d) && d >= 0 ? d : undefined;
+};
+
 api.get('/state', async (c) => {
   const username = (await reddit.getCurrentUsername()) ?? null;
-  return c.json<StateResponse>(await buildState(context.userId, username));
+  return c.json<StateResponse>(await buildState(context.userId, username, dayParam(c.req.query('day'))));
 });
+
+api.get('/archive', async (c) => c.json<ArchiveResponse>(await archive(context.userId)));
 
 api.post('/guess', async (c) => {
   const { userId } = context;
@@ -19,8 +27,9 @@ api.post('/guess', async (c) => {
   const raw = String(body?.guess ?? '').trim();
   if (!raw) return c.json(err('Type a guess.'), 400);
   const username = (await reddit.getCurrentUsername()) ?? 'someone';
-  const last = await guess(userId, username, raw);
-  return c.json<GuessResponse>({ ...(await buildState(userId, username)), last });
+  const day = dayParam(body?.day);
+  const last = await guess(userId, username, raw, day);
+  return c.json<GuessResponse>({ ...(await buildState(userId, username, day)), last });
 });
 
 api.post('/vote', async (c) => {
@@ -84,3 +93,24 @@ api.post('/ideas/:id/remove', async (c) => {
   if (problem) return c.json(err(problem), 403);
   return c.json<IdeasResponse>(await ideas(context.userId, username));
 });
+
+// ---- Fast Money ----
+api.get('/fast', async (c) => c.json<FastState>(await fastState(context.userId)));
+
+api.post('/fast/start', async (c) => {
+  if (!context.userId) return c.json(err('Log in to play.'), 401);
+  return c.json<FastState>(await fastStart(context.userId));
+});
+
+api.post('/fast/finish', async (c) => {
+  const { userId } = context;
+  if (!userId) return c.json(err('Log in to play.'), 401);
+  const body = await c.req.json<FastFinishRequest>().catch(() => null);
+  const answers = Array.isArray(body?.answers) ? body.answers.map((a) => String(a ?? '')) : [];
+  const username = (await reddit.getCurrentUsername()) ?? 'someone';
+  const r = await fastFinish(userId, username, answers);
+  if (typeof r === 'string') return c.json(err(r), 400);
+  return c.json<FastState>(r);
+});
+
+api.get('/fast/top', async (c) => c.json({ rows: await fastLeaderboard() }));

@@ -3,12 +3,13 @@ import './index.css';
 import { navigateTo, showLoginPrompt, showShareSheet, showToast } from '@devvit/web/client';
 import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { IdeasResponse, LeaderboardResponse, Slot, StateResponse } from '../shared/api';
+import type { ArchiveResponse, IdeasResponse, LeaderboardResponse, Slot, StateResponse } from '../shared/api';
 import { MAX_QUESTION_LEN, pointsFor } from '../shared/chorus';
 import {
   commentResult,
   formatCountdown,
   formatTime,
+  getArchive,
   getIdeas,
   getLeaderboard,
   getState,
@@ -18,9 +19,10 @@ import {
   sendUpvote,
   sendVote,
 } from './api';
+import { FastMoney } from './FastMoney';
 import { Logo } from './Logo';
 
-type Tab = 'play' | 'ideas' | 'board';
+type Tab = 'play' | 'fast' | 'ideas' | 'board';
 type Flash = { text: string; tone: 'hit' | 'miss' | 'close' | 'info'; id: number } | null;
 
 const SEEN_HELP = 'chorus.seenHelp';
@@ -151,30 +153,84 @@ const HowToPlay = ({ onClose, subreddit }: { onClose: () => void; subreddit: str
 
 const Leaderboard = () => {
   const [lb, setLb] = useState<LeaderboardResponse | null>(null);
+  const [view, setView] = useState<'today' | 'all'>('today');
   useEffect(() => {
     getLeaderboard().then(setLb).catch(() => setLb(null));
   }, []);
   if (!lb) return <p className="text-center text-white/50 py-8">Loading…</p>;
-  if (!lb.rows.length) return <p className="text-center text-white/60 py-8">Nobody has finished today’s puzzle yet. Be the first.</p>;
+  const rows = view === 'today' ? lb.rows : lb.allTime;
   return (
-    <div>
-      <ol className="flex flex-col gap-1.5">
-        {lb.rows.map((r) => (
-          <li key={r.place} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${r.place <= 3 ? 'bg-violet-500/15' : 'bg-white/5'}`}>
-            <span className="w-6 font-bold text-violet-300">{['🥇', '🥈', '🥉'][r.place - 1] ?? r.place}</span>
-            <span className="font-semibold truncate">u/{r.username}</span>
-            <span className="ml-auto text-white/50 text-xs">{formatTime(r.timeMs)}</span>
-            <span className="w-14 text-right font-bold">{r.score}</span>
-          </li>
+    <div className="flex flex-col gap-3">
+      {lb.stats && (
+        <div className="grid grid-cols-4 gap-1.5 text-center">
+          {(
+            [
+              ['Played', lb.stats.played],
+              ['Average', lb.stats.average],
+              ['Best', lb.stats.best],
+              ['Best streak', lb.stats.bestStreak],
+            ] as const
+          ).map(([k, v]) => (
+            <div key={k} className="rounded-xl bg-white/5 py-2">
+              <div className="text-xl font-extrabold">{v}</div>
+              <div className="text-[11px] text-white/50">{k}</div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="flex gap-1 self-center rounded-full bg-white/5 p-1 text-xs font-semibold">
+        {(['today', 'all'] as const).map((v) => (
+          <button key={v} onClick={() => setView(v)} className={`rounded-full px-3 py-1 cursor-pointer ${view === v ? 'bg-white/15 text-white' : 'text-white/50'}`}>
+            {v === 'today' ? 'Today' : 'All-time points'}
+          </button>
         ))}
-      </ol>
-      {lb.me && lb.me.place > lb.rows.length && (
-        <p className="mt-3 text-center text-sm text-violet-200">
+      </div>
+      {!rows.length ? (
+        <p className="text-center text-white/60 py-6">{view === 'today' ? 'Nobody has finished today’s puzzle yet. Be the first.' : 'No finished games yet.'}</p>
+      ) : (
+        <ol className="flex flex-col gap-1.5">
+          {rows.map((r) => (
+            <li key={r.place} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${r.place <= 3 ? 'bg-violet-500/15' : 'bg-white/5'}`}>
+              <span className="w-6 font-bold text-violet-300">{['🥇', '🥈', '🥉'][r.place - 1] ?? r.place}</span>
+              <span className="font-semibold truncate">u/{r.username}</span>
+              {view === 'today' && <span className="ml-auto text-white/50 text-xs">{formatTime(r.timeMs)}</span>}
+              <span className={`w-14 text-right font-bold ${view === 'all' ? 'ml-auto' : ''}`}>{r.score}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      {view === 'today' && lb.me && lb.me.place > lb.rows.length && (
+        <p className="text-center text-sm text-violet-200">
           You: #{lb.me.place} of {lb.players} · {lb.me.score} pts
         </p>
       )}
-      <p className="mt-3 text-center text-xs text-white/40">Ranked by points, then by time.</p>
+      <p className="text-center text-xs text-white/40">{view === 'today' ? 'Ranked by points, then by time.' : 'Points from daily puzzles. Practice doesn’t count.'}</p>
     </div>
+  );
+};
+
+/** Earlier days to practise on. They never count for leaderboards, streaks or stats. */
+const Practice = ({ onPlay }: { onPlay: (n: number) => void }) => {
+  const [a, setA] = useState<ArchiveResponse | null>(null);
+  useEffect(() => {
+    getArchive().then(setA).catch(() => setA(null));
+  }, []);
+  if (!a || a.days.length === 0) return null;
+  return (
+    <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-3">
+      <p className="text-xs uppercase tracking-wider text-white/50 font-bold">Practice: earlier puzzles</p>
+      <ol className="mt-2 flex flex-col gap-1">
+        {a.days.map((d) => (
+          <li key={d.n}>
+            <button onClick={() => onPlay(d.n)} className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-white/5 cursor-pointer">
+              <span className="text-violet-300 font-semibold w-9 shrink-0">#{d.number}</span>
+              <span className="truncate">{d.question}</span>
+              <span className="ml-auto shrink-0 text-xs text-white/50">{d.played ? (d.played.over ? `${d.played.grid} ${d.played.score}` : 'continue') : 'play'}</span>
+            </button>
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 };
 
@@ -287,6 +343,7 @@ export const App = () => {
   const [shake, setShake] = useState(0);
   const [burst, setBurst] = useState(0);
   const [help, setHelp] = useState(false);
+  const [practiceDay, setPracticeDay] = useState<number | undefined>(undefined);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -297,6 +354,18 @@ export const App = () => {
       })
       .catch(() => setFailed(true));
   }, []);
+
+  const openDay = async (day: number | undefined) => {
+    try {
+      setS(await getState(day));
+      setPracticeDay(day);
+      setFlash(null);
+      setGuess('');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      showToast(errText(err));
+    }
+  };
 
   const closeHelp = () => {
     writeFlag(SEEN_HELP);
@@ -316,7 +385,7 @@ export const App = () => {
     if (!guess.trim() || busy || needLogin()) return;
     setBusy(true);
     try {
-      const r = await sendGuess(guess.trim());
+      const r = await sendGuess(guess.trim(), practiceDay);
       setS(r);
       const { last } = r;
       const id = Date.now();
@@ -402,24 +471,38 @@ export const App = () => {
         </button>
       )}
 
-      <nav className="grid grid-cols-3 gap-1 rounded-full bg-white/5 p-1 text-sm font-semibold">
+      <nav className="grid grid-cols-4 gap-1 rounded-full bg-white/5 p-1 text-sm font-semibold">
         {(
           [
             ['play', 'Today'],
+            ['fast', '⚡ Fast'],
             ['ideas', 'Ideas'],
-            ['board', `Top (${s.players})`],
+            ['board', 'Top'],
           ] as const
         ).map(([t, label]) => (
-          <button key={t} className={`rounded-full py-1.5 cursor-pointer ${tab === t ? 'bg-violet-500 text-white' : 'text-white/60'}`} onClick={() => setTab(t)}>
+          <button
+            key={t}
+            className={`rounded-full py-1.5 cursor-pointer ${tab === t ? (t === 'fast' ? 'bg-amber-400 text-[#161320]' : 'bg-violet-500 text-white') : 'text-white/60'}`}
+            onClick={() => setTab(t)}
+          >
             {label}
           </button>
         ))}
       </nav>
 
       {tab === 'board' && <Leaderboard />}
+      {tab === 'fast' && <FastMoney needLogin={needLogin} onWin={() => setBurst(Date.now())} />}
       {tab === 'ideas' && <Ideas needLogin={needLogin} />}
       {tab === 'play' && (
         <>
+          {s.practice && (
+            <div className="flex items-center gap-2 rounded-xl bg-sky-400/10 border border-sky-300/30 px-3 py-2 text-sm text-sky-100">
+              <span>Practice: Chorus #{s.number}. It doesn’t count for the leaderboard or your streak.</span>
+              <button onClick={() => void openDay(undefined)} className="ml-auto shrink-0 rounded-full bg-white/10 px-3 py-1 text-xs font-bold cursor-pointer">
+                Today
+              </button>
+            </div>
+          )}
           <section className="text-center">
             <h1 className="text-2xl font-extrabold leading-tight">{s.question}</h1>
             <p className="mt-1 text-xs text-violet-200">
@@ -480,9 +563,10 @@ export const App = () => {
                 <div className="text-3xl tracking-widest">{s.result.grid}</div>
                 <div className="mt-1 text-4xl font-extrabold">{s.result.score} pts</div>
                 <div className="text-sm text-violet-200">
-                  {s.result.found}/{s.target} found · {formatTime(s.result.timeMs)} · #{s.result.place} of {s.result.players} today
+                  {s.result.found}/{s.target} found · {formatTime(s.result.timeMs)}
+                  {s.practice ? ' · practice' : ` · #${s.result.place} of ${s.result.players} today`}
                 </div>
-                <div className="mt-3 flex justify-center gap-2">
+                <div className={`mt-3 flex justify-center gap-2 ${s.practice ? 'hidden' : ''}`}>
                   <button className="rounded-full px-4 py-1.5 text-sm font-bold bg-violet-500 hover:bg-violet-400 cursor-pointer" onClick={onComment}>
                     Comment my result
                   </button>
@@ -497,7 +581,7 @@ export const App = () => {
             )
           )}
 
-          <section className={`rounded-2xl border p-4 ${s.over && !s.vote.mine ? 'border-violet-300 bg-violet-500/20 pop' : 'border-violet-400/40 bg-violet-500/10'}`}>
+          {!s.practice && <section className={`rounded-2xl border p-4 ${s.over && !s.vote.mine ? 'border-violet-300 bg-violet-500/20 pop' : 'border-violet-400/40 bg-violet-500/10'}`}>
             <p className="text-xs uppercase tracking-wider text-violet-300 font-bold">Write tomorrow’s puzzle</p>
             <p className="mt-1 font-bold">{s.vote.question}</p>
             {s.vote.by && <p className="text-xs text-white/50">Suggested by u/{s.vote.by}</p>}
@@ -521,7 +605,16 @@ export const App = () => {
                 </button>
               </form>
             )}
-          </section>
+          </section>}
+
+          {s.over && !s.practice && (
+            <button onClick={() => setTab('fast')} className="pop rounded-2xl border border-amber-300/40 bg-amber-400/10 px-4 py-3 text-left cursor-pointer hover:bg-amber-400/15">
+              <span className="block font-extrabold text-amber-100">⚡ Fast Money</span>
+              <span className="block text-sm text-white/70">5 questions, 25 seconds, then face another player’s answers.</span>
+            </button>
+          )}
+
+          {(s.over || s.practice) && <Practice key={s.number} onPlay={(d) => void openDay(d)} />}
 
           <p className="text-center text-xs text-white/50">
             Next puzzle in <Countdown ms={s.nextResetMs} />

@@ -12,6 +12,9 @@
 //   questions                hash: n → the question used on day n (JSON), fixed the first time it is needed
 //   ideas                    hash: id → a player-suggested question (JSON); ideas:rank sorted set id → upvotes
 //   idea-up:<id>             hash: userId → 1 (one upvote each); suggested:<day> hash: userId → id (one a day)
+//   queue                    sorted set: id → time; queued hash: id → a question a moderator scheduled (JSON)
+//   stats                    hash: userId → { played, total, best, perfect } (JSON), daily puzzles only
+//   alltime                  sorted set: userId → total daily points
 import { context, redis, reddit } from '@devvit/web/server';
 import {
   applyGuess,
@@ -36,7 +39,7 @@ import {
   type VoteTally,
 } from '../../shared/chorus';
 import { SURVEY } from '../../shared/survey';
-import type { IdeaRow, IdeasResponse, LeaderboardResponse, LeaderboardRow, Result, Slot, StateResponse } from '../../shared/api';
+import type { ArchiveDay, ArchiveResponse, IdeaRow, IdeasResponse, LeaderboardResponse, LeaderboardRow, Result, Slot, StateResponse } from '../../shared/api';
 
 const KEEP_S = 60 * 60 * 24 * 45; // per-day keys expire after 45 days
 
@@ -62,15 +65,22 @@ export const IDEA_MIN_UPVOTES = 3; // a suggestion needs 3 upvotes (its author's
 
 /**
  * The question for day n. The first time it is needed (the day before, when the subreddit starts answering it), the
- * most-upvoted player suggestion with at least IDEA_MIN_UPVOTES takes the slot; otherwise the next survey question does.
+ * first question a moderator queued takes the slot, then the most-upvoted player suggestion with at least
+ * IDEA_MIN_UPVOTES, otherwise the next survey question.
  */
-async function promptFor(n: number): Promise<StoredPrompt> {
+export async function promptFor(n: number): Promise<StoredPrompt> {
   const saved = await redis.hGet('questions', String(n));
   if (saved) return JSON.parse(saved) as StoredPrompt;
   let pick: StoredPrompt = promptAt(SURVEY, n);
   let ideaId: string | null = null;
+  let queuedId: string | null = null;
+  const queued = await redis.zRange('queue', 0, 0, { by: 'rank' });
   const top = await redis.zRange('ideas:rank', 0, 0, { by: 'rank', reverse: true });
-  if (top[0] && top[0].score >= IDEA_MIN_UPVOTES) {
+  const q0 = queued[0] ? await redis.hGet('queued', queued[0].member) : undefined;
+  if (queued[0] && q0) {
+    pick = JSON.parse(q0) as StoredPrompt;
+    queuedId = queued[0].member;
+  } else if (top[0] && top[0].score >= IDEA_MIN_UPVOTES) {
     const raw = await redis.hGet('ideas', top[0].member);
     if (raw) {
       const idea = JSON.parse(raw) as Idea;
@@ -82,6 +92,10 @@ async function promptFor(n: number): Promise<StoredPrompt> {
     if (ideaId) {
       await redis.zRem('ideas:rank', [ideaId]);
       await redis.hDel('ideas', [ideaId]);
+    }
+    if (queuedId) {
+      await redis.zRem('queue', [queuedId]);
+      await redis.hDel('queued', [queuedId]);
     }
     return pick;
   }
@@ -115,6 +129,12 @@ async function saveGame(n: number, userId: string, g: Game) {
   await redis.expire(`game:${n}:${userId}`, KEEP_S);
 }
 
+type Stats = { played: number; total: number; best: number; perfect: number };
+async function readStats(userId: string): Promise<Stats> {
+  const s = await redis.hGet('stats', userId);
+  return s ? (JSON.parse(s) as Stats) : { played: 0, total: 0, best: 0, perfect: 0 };
+}
+
 async function readStreak(userId: string): Promise<Streak | null> {
   const s = await redis.hGet('streak', userId);
   return s ? (JSON.parse(s) as Streak) : null;
@@ -135,8 +155,17 @@ async function placeOf(n: number, userId: string): Promise<{ place: number; play
   return { place: rank === undefined ? 0 : players - rank, players };
 }
 
-export async function buildState(userId: string | undefined, username: string | null): Promise<StateResponse> {
-  const { day, n } = await today();
+/** The puzzle to play: today's, or an earlier day's in practice mode (which never counts for leaderboards or streaks). */
+async function pickDay(practiceDay?: number): Promise<{ day: string; n: number; today: number; practice: boolean }> {
+  const t = await today();
+  if (practiceDay !== undefined && Number.isInteger(practiceDay) && practiceDay >= 0 && practiceDay < t.n) {
+    return { day: t.day, n: practiceDay, today: t.n, practice: true };
+  }
+  return { ...t, today: t.n, practice: false };
+}
+
+export async function buildState(userId: string | undefined, username: string | null, practiceDay?: number): Promise<StateResponse> {
+  const { day, n, today: tn, practice } = await pickDay(practiceDay);
   const snap = await snapshot(n);
   const game = userId ? await loadGame(n, userId) : null;
   const guesses = game?.guesses ?? [];
@@ -144,13 +173,13 @@ export async function buildState(userId: string | undefined, username: string | 
   const [streak, players, myVote, voteVoters] = await Promise.all([
     userId ? readStreak(userId) : Promise.resolve(null),
     redis.zCard(`lb:${n}`),
-    userId ? redis.hGet(`voted:${n + 1}`, userId) : Promise.resolve(undefined),
-    redis.hLen(`voted:${n + 1}`),
+    userId ? redis.hGet(`voted:${tn + 1}`, userId) : Promise.resolve(undefined),
+    redis.hLen(`voted:${tn + 1}`),
   ]);
 
   let result: Result | null = null;
   if (over && game && userId) {
-    const { place, players: total } = await placeOf(n, userId);
+    const { place, players: total } = practice ? { place: 0, players: 0 } : await placeOf(n, userId);
     result = {
       score: scoreOf(snap, guesses),
       found: guesses.filter((g) => g.hit).length,
@@ -162,14 +191,14 @@ export async function buildState(userId: string | undefined, username: string | 
     };
   }
 
-  const [prompt, votePrompt] = await Promise.all([promptFor(n), promptFor(n + 1)]);
+  const [prompt, votePrompt] = await Promise.all([promptFor(n), promptFor(tn + 1)]);
   let mine: string | null = null;
-  if (myVote) mine = (await redis.hGet(`labels:${n + 1}`, myVote)) ?? votePrompt.o.find((o) => o.k === myVote)?.l ?? titleCase(myVote);
+  if (myVote) mine = (await redis.hGet(`labels:${tn + 1}`, myVote)) ?? votePrompt.o.find((o) => o.k === myVote)?.l ?? titleCase(myVote);
 
   // an older day's post: point to today's
   let stale: StateResponse['stale'] = null;
   const postDay = typeof context.postData?.day === 'string' ? context.postData.day : null;
-  if (postDay && postDay !== day) stale = { todayPostId: (await redis.hGet('meta', `post:${day}`)) ?? null };
+  if (!practice && postDay && postDay !== day) stale = { todayPostId: (await redis.hGet('meta', `post:${day}`)) ?? null };
 
   const s = streak && (streak.last === day || streak.last === dayKey(Date.now() - 86_400_000)) ? streak : null;
   return {
@@ -194,11 +223,12 @@ export async function buildState(userId: string | undefined, username: string | 
     vote: { question: votePrompt.q, by: votePrompt.by ?? null, mine, voters: voteVoters },
     nextResetMs: msToNextDay(Date.now()),
     stale,
+    practice,
   };
 }
 
-export async function guess(userId: string, username: string, raw: string) {
-  const { day, n } = await today();
+export async function guess(userId: string, username: string, raw: string, practiceDay?: number) {
+  const { day, n, practice } = await pickDay(practiceDay);
   const snap = await snapshot(n);
   const extra = Object.fromEntries(snap.ranked.map((r) => [r.k, r.l]));
   const prompt = await promptFor(n);
@@ -220,13 +250,21 @@ export async function guess(userId: string, username: string, raw: string) {
   }
   game.guesses = next;
   const last = next[next.length - 1]!;
-  if (isOver(snap, next)) {
+  if (isOver(snap, next) && practice) game.finishedAt = Date.now();
+  else if (isOver(snap, next)) {
     game.finishedAt = Date.now();
     const secs = Math.round((game.finishedAt - game.startedAt) / 1000);
     await redis.zAdd(`lb:${n}`, { member: userId, score: scoreOf(snap, next) * 1e7 - Math.min(secs, 9_999_999) });
     await redis.expire(`lb:${n}`, KEEP_S);
     await redis.hSet('names', { [userId]: username });
     await redis.hSet('streak', { [userId]: JSON.stringify(nextStreak(await readStreak(userId), day)) });
+    const score = scoreOf(snap, next);
+    const st = await readStats(userId);
+    const found = next.filter((g) => g.hit).length;
+    await redis.hSet('stats', {
+      [userId]: JSON.stringify({ played: st.played + 1, total: st.total + score, best: Math.max(st.best, score), perfect: st.perfect + (found === snap.target ? 1 : 0) }),
+    });
+    await redis.zIncrBy('alltime', userId, score);
   }
   await saveGame(n, userId, game);
   return { label: last.label, hit: last.hit, rank: last.rank, duplicate: false, close: false, near: last.hit ? null : offBoard(snap, key) };
@@ -266,7 +304,36 @@ export async function leaderboard(userId: string | undefined): Promise<Leaderboa
       me = row(sc, place, (await redis.hGet('names', userId)) ?? null);
     }
   }
-  return { type: 'leaderboard', rows, players, me };
+  const allTop = await redis.zRange('alltime', 0, 9, { by: 'rank', reverse: true });
+  const allNames = allTop.length ? await redis.hMGet('names', allTop.map((t) => t.member)) : [];
+  const allTime = allTop.map((t, i) => ({ place: i + 1, username: allNames[i] ?? 'someone', score: t.score, timeMs: 0 }));
+  let stats: LeaderboardResponse['stats'] = null;
+  if (userId) {
+    const [st, streak] = await Promise.all([readStats(userId), readStreak(userId)]);
+    stats = { ...st, average: st.played ? Math.round(st.total / st.played) : 0, bestStreak: streak?.best ?? 0 };
+  }
+  return { type: 'leaderboard', rows, players, me, allTime, stats };
+}
+
+/** Earlier days to practise on (most recent first, up to 30). Practice never counts for leaderboards or streaks. */
+export async function archive(userId: string | undefined): Promise<ArchiveResponse> {
+  const { n } = await today();
+  const days: ArchiveDay[] = [];
+  for (let d = n - 1; d >= Math.max(0, n - 30); d--) {
+    const saved = await redis.hGet('questions', String(d));
+    if (!saved) continue; // a day nobody opened has no question
+    const p = JSON.parse(saved) as StoredPrompt;
+    let played: ArchiveDay['played'] = null;
+    if (userId) {
+      const g = await loadGame(d, userId);
+      if (g) {
+        const snap = await snapshot(d);
+        played = { score: scoreOf(snap, g.guesses), over: isOver(snap, g.guesses), grid: shareGrid(snap, g.guesses) };
+      }
+    }
+    days.push({ n: d, number: d + 1, question: p.q, played });
+  }
+  return { type: 'archive', days };
 }
 
 /** Create today's post once (the daily scheduler, the install trigger and the moderator menu all call this). */
@@ -281,7 +348,55 @@ export async function ensureTodayPost(): Promise<{ id: string; created: boolean 
     textFallback: { text: `Chorus #${n + 1}: ${q} Open this post on the Reddit app or new Reddit to play.` },
   });
   await redis.hSet('meta', { [`post:${day}`]: post.id });
+  if (n > 0) {
+    try {
+      const text = await yesterdayText(n - 1);
+      if (text) {
+        const c = await reddit.submitComment({ id: post.id, text });
+        await c.distinguish(true);
+      }
+    } catch (e) {
+      console.error('results comment failed', e); // the post itself is what matters
+    }
+  }
   return { id: post.id, created: true };
+}
+
+/** The pinned comment on each new post: yesterday's board, how many played, and the top scorers. */
+export async function yesterdayText(d: number): Promise<string | null> {
+  const saved = await redis.hGet('questions', String(d));
+  if (!saved) return null;
+  const p = JSON.parse(saved) as StoredPrompt;
+  const snap = await snapshot(d);
+  const players = await redis.zCard(`lb:${d}`);
+  const top = await redis.zRange(`lb:${d}`, 0, 2, { by: 'rank', reverse: true });
+  const names = top.length ? await redis.hMGet('names', top.map((t) => t.member)) : [];
+  const medals = ['🥇', '🥈', '🥉'];
+  const lines = [
+    `**Yesterday's Chorus #${d + 1}: ${p.q}**`,
+    '',
+    ...snap.ranked.map((r) => `${r.rank + 1}. ${r.l}: ${r.pct}%`),
+    '',
+    p.src === 'player'
+      ? `Built from ${snap.voters} answers from r/${context.subredditName}, plus u/${p.by}'s examples.`
+      : `Built from a survey of ${snap.respondents ?? p.n ?? 0} people${snap.voters ? ` plus ${snap.voters} answers from r/${context.subredditName}` : ''}.`,
+    players ? `${players} ${players === 1 ? 'person' : 'people'} played.` + (top.length ? ' Top scores: ' + top.map((t, i) => `${medals[i]} u/${names[i] ?? 'someone'} (${Math.round(t.score / 1e7)})`).join(', ') : '') : '',
+    '',
+    `Today's question is in the post. Answer tomorrow's question in the game to help write the next puzzle.`,
+  ];
+  return lines.filter((l, i, a) => !(l === '' && a[i - 1] === '')).join('\n');
+}
+
+// ---- moderator question queue ----
+
+export async function queueQuestion(username: string | null, question: string, answers: string[]): Promise<string | null> {
+  if (!(await isMod(username))) return 'Only moderators can schedule questions.';
+  const prompt = suggestionToPrompt(question, answers);
+  if (typeof prompt === 'string') return prompt;
+  const id = `m${Date.now().toString(36)}`;
+  await redis.hSet('queued', { [id]: JSON.stringify({ ...prompt, by: username ?? undefined }) });
+  await redis.zAdd('queue', { member: id, score: Date.now() });
+  return null;
 }
 
 // ---- player-suggested questions ----

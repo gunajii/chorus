@@ -28,18 +28,18 @@ export const redis = {
   async zRem(k: string, ms: string[]) { let n = 0; for (const m of ms) if (z(k).delete(m)) n++; return n; },
   async zRange(k: string, start: number, stop: number, o?: { reverse?: boolean }) {
     const all = sorted(k); if (o?.reverse) all.reverse();
-    return all.slice(start, stop + 1).map(([member, score]) => ({ member, score }));
+    return all.slice(start, stop < 0 ? all.length + stop + 1 : stop + 1).map(([member, score]) => ({ member, score }));
   },
 };
 
 export const context: { userId: string | undefined; subredditName: string; postId: string | undefined; postData: Record<string, unknown> | undefined } = {
   userId: undefined, subredditName: 'chorus_test', postId: 't3_post', postData: undefined,
 };
-export const fake = { users: new Map<string, string>(), mods: new Set<string>(), posts: [] as { title: string }[], comments: [] as string[] };
+export const fake = { users: new Map<string, string>(), mods: new Set<string>(), posts: [] as { title: string }[], comments: [] as string[], pinned: [] as boolean[] };
 
 export const reddit = {
   async getCurrentUsername() { return context.userId ? fake.users.get(context.userId) : undefined; },
   getModerators({ username }: { username?: string }) { return { all: async () => (username && fake.mods.has(username) ? [{ username }] : []) }; },
   async submitCustomPost(o: { title: string }) { fake.posts.push(o); return { id: `t3_${fake.posts.length}` }; },
-  async submitComment(o: { text: string }) { fake.comments.push(o.text); return {}; },
+  async submitComment(o: { id: string; text: string }) { fake.comments.push(o.text); return { distinguish: async (sticky?: boolean) => { fake.pinned.push(sticky ?? false); } }; },
 };

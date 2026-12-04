@@ -229,3 +229,34 @@ export function offBoard(snap: Snapshot, key: string): { rank: number; pct: numb
   const r = (snap.rest ?? []).find((x) => x.k === key);
   return r ? { rank: r.rank, pct: r.pct } : null;
 }
+
+// ---- Fast Money (Family Feud's bonus round) ----
+
+export const FAST_QUESTIONS = 5;
+export const FAST_SECONDS = 25;
+export const FAST_GRACE_MS = 5_000; // network slack before a run counts as late
+export const FAST_TARGET = 200; // Family Feud's Fast Money goal, for two players together
+
+/** One Fast Money answer: worth as many points as people in the survey gave the same answer. */
+export function fastScore(prompt: Prompt, raw: string): { key: string; label: string; points: number } {
+  const key = resolveKey(prompt, (raw || '').slice(0, 40));
+  const opt = key ? prompt.o.find((o) => o.k === key) : undefined;
+  return { key, label: opt ? opt.l : titleCase((raw || '').trim()), points: opt ? opt.w : 0 };
+}
+
+/**
+ * The day's Fast Money questions: survey questions from earlier days (already revealed, so nothing spoils a future
+ * puzzle), chosen by a seeded shuffle so everyone gets the same five. Until there are five earlier days, the end of
+ * the bank fills in (those days are a month away).
+ */
+export function pickFastQuestions<T extends Prompt>(earlier: T[], bank: T[], n: number): T[] {
+  const pool = earlier.filter((p) => p.src === 'survey');
+  let x = (n + 1) * 2654435761 % 2147483647 || 1;
+  const rnd = () => (x = (x * 48271) % 2147483647) / 2147483647;
+  const shuffled = pool.map((p) => ({ p, r: rnd() })).sort((a, b) => a.r - b.r).map((e) => e.p);
+  const out = shuffled.slice(0, FAST_QUESTIONS);
+  for (let i = bank.length - 1; out.length < FAST_QUESTIONS && i >= 0; i--) {
+    if (!out.some((p) => p.q === bank[i]!.q)) out.push(bank[i]!);
+  }
+  return out;
+}

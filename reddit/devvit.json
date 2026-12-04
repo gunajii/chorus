@@ -27,6 +27,13 @@
         "endpoint": "/internal/menu/post-create"
       },
       {
+        "label": "Chorus: schedule a question",
+        "description": "Pick the next puzzle yourself",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/queue-question"
+      },
+      {
         "label": "Chorus: start the next day now (testing)",
         "description": "Moves the game to the next puzzle without waiting until midnight UTC",
         "location": "subreddit",
@@ -59,5 +66,8 @@
         "SUBMIT_COMMENT"
       ]
     }
+  },
+  "forms": {
+    "queueQuestion": "/internal/form/queue-question"
   }
 }

@@ -113,3 +113,96 @@ test('moderator testing aid: start the next day now', async () => {
   assert.equal(s.source, 'player');
   assert.equal(s.respondents, 0);
 });
+
+test('practice: an earlier day can be played, and never counts', async () => {
+  as('t2_e', 'erin');
+  const { archive } = await import('../src/server/core/game');
+  const list = await archive('t2_e');
+  assert.deepEqual(list.days.map((d) => d.number), [2, 1]);
+  assert.equal(list.days[1]!.played, null);
+  const day0 = list.days[1]!.n;
+  let s = await buildState('t2_e', 'erin', day0);
+  assert.equal(s.practice, true);
+  assert.equal(s.number, 1);
+  assert.equal(s.question, SURVEY[0]!.q);
+  for (const g of ['misbehaving', 'fight', 'sick', 'bad grades', 'skipping class']) await guess('t2_e', 'erin', g, day0);
+  s = await buildState('t2_e', 'erin', day0);
+  assert.equal(s.over, true);
+  assert.equal(s.result!.score, 300);
+  const lb = await leaderboard('t2_e');
+  assert.equal(lb.stats!.played, 0); // practice doesn't count
+  assert.ok(!lb.allTime.some((r) => r.username === 'erin'));
+  assert.equal((await buildState('t2_e', 'erin', 99)).practice, false); // a future day falls back to today
+});
+
+test('stats and the all-time board', async () => {
+  const lb = await leaderboard('t2_a');
+  assert.deepEqual(lb.allTime[0], { place: 1, username: 'alice', score: 300, timeMs: 0 });
+  assert.deepEqual(lb.stats, { played: 1, total: 300, best: 300, perfect: 1, average: 300, bestStreak: 1 });
+});
+
+test('each new post gets a pinned comment with yesterday’s results', async () => {
+  now += DAY;
+  as('t2_a', 'alice');
+  const before = fake.comments.length;
+  assert.equal((await ensureTodayPost()).created, true);
+  assert.equal(fake.comments.length, before + 1);
+  assert.equal(fake.pinned.at(-1), true);
+  const text = fake.comments.at(-1)!;
+  assert.match(text, /Yesterday's Chorus #3: Best snack at the movies\?/);
+  assert.match(text, /u\/bob's examples/);
+});
+
+test('moderators can schedule a question; it takes the next open day', async () => {
+  const { queueQuestion, promptFor, today } = await import('../src/server/core/game');
+  assert.match((await queueQuestion('alice', 'Best season of the year?', ['Summer', 'Winter', 'Spring']))!, /Only moderators/);
+  assert.equal(await queueQuestion('dave', 'Best season of the year?', ['Summer', 'Winter', 'Spring']), null);
+  const { n } = await today();
+  const next = await promptFor(n + 2); // n+1 was fixed when today's state was built
+  assert.equal(next.q, 'Best season of the year?');
+});
+
+test('Fast Money: five survey questions, 25 seconds, matched against another player', async () => {
+  const { fastStart, fastFinish, fastState } = await import('../src/server/core/fast');
+  as('t2_a', 'alice');
+  let st = await fastStart('t2_a');
+  assert.equal(st.status, 'playing');
+  assert.equal(st.questions!.length, 5);
+  const { today, promptFor } = await import('../src/server/core/game');
+  const { n } = await today();
+  assert.ok(!st.questions!.includes((await promptFor(n)).q)); // never today's puzzle
+  assert.ok(!st.questions!.includes((await promptFor(n + 1)).q)); // or tomorrow's
+  const restart = await fastStart('t2_a');
+  assert.equal(restart.endsAt, st.endsAt); // the clock never restarts
+
+  now += 10_000;
+  const first = await fastFinish('t2_a', 'alice', ['xxxx', '', '', '', '']);
+  assert.ok(typeof first !== 'string');
+  assert.equal(first.result!.total, 0);
+  assert.equal(first.result!.outcome, null); // first finisher: nobody to face yet
+
+  as('t2_b', 'bob');
+  st = await fastStart('t2_b');
+  const qs = st.questions!;
+  const { SURVEY: bank } = await import('../src/shared/survey');
+  const tops = qs.map((q) => bank.find((p) => p.q === q)!.o[0]!.l); // the most common survey answers
+  now += 12_000;
+  const r = await fastFinish('t2_b', 'bob', tops);
+  assert.ok(typeof r !== 'string');
+  const expected = qs.reduce((s, q) => s + bank.find((p) => p.q === q)!.o[0]!.w, 0);
+  assert.equal(r.result!.total, expected);
+  assert.equal(r.result!.outcome, 'win');
+  assert.equal(r.result!.opponent!.username, 'alice');
+  assert.deepEqual(r.result!.record, { w: 1, l: 0, t: 0 });
+  assert.equal(r.result!.together, expected >= 200);
+  assert.equal((await fastState('t2_b')).status, 'done');
+
+  // too late: the answers don't count
+  as('t2_c', 'carol');
+  await fastStart('t2_c');
+  now += 31_000;
+  const late = await fastFinish('t2_c', 'carol', tops);
+  assert.ok(typeof late !== 'string');
+  assert.equal(late.result!.late, true);
+  assert.equal(late.result!.total, 0);
+});

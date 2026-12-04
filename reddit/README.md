@@ -21,6 +21,15 @@ matching rules and scoring, starts every puzzle from **real survey answers**, an
 - **Players pick the questions:** anyone can suggest a question with 3–5 example answers (one a day) and upvote
   others. The top suggestion with 3+ upvotes becomes the next open puzzle, credited to its author; each example counts
   as one answer, and the subreddit's answers are added. Moderators can remove suggestions.
+- **⚡ Fast Money (Family Feud's bonus round):** five survey questions in 25 seconds; each answer scores as many
+  points as people in the survey who said the same. Then you face another player's run from the same day, side by
+  side, with a win/loss record. Questions come from earlier days, so it never spoils a puzzle to come.
+- **Practice:** play any earlier puzzle. Practice never counts for leaderboards, streaks or stats.
+- **Stats and an all-time board:** games played, average, best score, best streak; all-time points.
+- **Yesterday's results:** every new daily post gets a pinned comment with yesterday's board, how many played and the
+  top scorers.
+- **Moderator tools:** post today's puzzle, schedule a question of their own, remove suggestions, and (for testing)
+  start the next day now.
 - **Reddit-native:** a new post every day at 00:00 UTC, a daily leaderboard of usernames, streaks, and
   "Comment my result" posts your emoji grid as a comment from your account.
 

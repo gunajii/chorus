@@ -14,6 +14,8 @@ import {
   scoreOf,
   shareGrid,
   suggestionToPrompt,
+  fastScore,
+  pickFastQuestions,
   type Prompt,
 } from '../src/shared/chorus.ts';
 import { SURVEY } from '../src/shared/survey.ts';
@@ -142,4 +144,23 @@ test('days and streaks', () => {
   assert.equal(b.cur, 2);
   const c = nextStreak(b, '2026-12-07');
   assert.deepEqual([c.cur, c.best], [1, 2]);
+});
+
+test('Fast Money: an answer scores the number of survey people who gave it', () => {
+  assert.deepEqual(fastScore(pizza, 'pepperonis'), { key: 'pepperoni', label: 'Pepperoni', points: 30 });
+  assert.equal(fastScore(pizza, 'olive').points, 0);
+  const night = SURVEY.find((p) => p.id === 'r2q8')!;
+  assert.equal(fastScore(night, 'watchman').points, night.o[0]!.w);
+});
+
+test('Fast Money questions: earlier survey days first, the same for everyone, topped up from the end of the bank', () => {
+  const few = pickFastQuestions(SURVEY.slice(0, 2), SURVEY, 2);
+  assert.equal(few.length, 5);
+  assert.deepEqual(few.slice(2).map((p) => p.q), [SURVEY[35]!.q, SURVEY[34]!.q, SURVEY[33]!.q]);
+  const a = pickFastQuestions(SURVEY.slice(0, 20), SURVEY, 20);
+  assert.deepEqual(a, pickFastQuestions(SURVEY.slice(0, 20), SURVEY, 20));
+  assert.ok(a.every((p) => SURVEY.slice(0, 20).includes(p)));
+  assert.equal(new Set(a.map((p) => p.q)).size, 5);
+  const player = { q: 'Best snack?', o: [], src: 'player' as const };
+  assert.ok(!pickFastQuestions([player, ...SURVEY.slice(0, 6)], SURVEY, 7).includes(player)); // survey questions only
 });

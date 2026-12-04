@@ -1,4 +1,4 @@
-import type { ErrorResponse, GuessResponse, IdeasResponse, LeaderboardResponse, StateResponse } from '../shared/api';
+import type { ArchiveResponse, ErrorResponse, FastState, GuessResponse, IdeasResponse, LeaderboardResponse, StateResponse } from '../shared/api';
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -7,8 +7,13 @@ async function call<T>(path: string, body?: unknown): Promise<T> {
   return data as T;
 }
 
-export const getState = () => call<StateResponse>('/api/state');
-export const sendGuess = (guess: string) => call<GuessResponse>('/api/guess', { guess });
+export const getState = (day?: number) => call<StateResponse>(day === undefined ? '/api/state' : `/api/state?day=${day}`);
+export const sendGuess = (guess: string, day?: number) => call<GuessResponse>('/api/guess', { guess, day });
+export const getArchive = () => call<ArchiveResponse>('/api/archive');
+export const getFast = () => call<FastState>('/api/fast');
+export const startFast = () => call<FastState>('/api/fast/start', {});
+export const finishFast = (answers: string[]) => call<FastState>('/api/fast/finish', { answers });
+export const getFastTop = () => call<{ rows: { username: string; total: number }[] }>('/api/fast/top');
 export const sendVote = (answer: string) => call<StateResponse>('/api/vote', { answer });
 export const getLeaderboard = () => call<LeaderboardResponse>('/api/leaderboard');
 export const getIdeas = () => call<IdeasResponse>('/api/ideas');

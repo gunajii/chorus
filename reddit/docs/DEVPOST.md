@@ -24,6 +24,10 @@ from the subreddit itself.
 - **Players choose the questions:** anyone can suggest a question with 3–5 example answers and upvote others'. The top
   suggestion with 3+ upvotes becomes the next open puzzle, credited "Suggested by u/name". Moderators can remove
   suggestions.
+- **⚡ Fast Money:** Family Feud's bonus round. Five questions, 25 seconds; each answer scores as many points as survey
+  respondents who said the same. Then you face another player's run, side by side, and keep a win/loss record.
+- **Practice and stats:** replay earlier puzzles (never counted), personal stats and an all-time leaderboard.
+- **Yesterday's results:** each new daily post gets a pinned comment with yesterday's board and top scorers.
 - **Kind feedback:** a guess that is nearly right is called "So close!" and doesn't use a guess; a sensible answer that
   just missed says where it ranked ("Pineapple is #6, just off the board").
 - **Reddit-native:** a daily leaderboard of usernames, streaks, an emoji grid to share, and "Comment my result" to post
@@ -41,7 +45,7 @@ from the subreddit itself.
   kept 36 of 51 questions, dropped those with offensive or sensitive answer groups, labelled each answer group, and left
   every count unchanged. All of the researchers' wordings in a group count as matches, so typing "watchman" finds
   "Security guard".
-- **Tests:** 16 automated tests, including the whole daily loop (posting, guessing, answering, leaderboard,
+- **Tests:** 23 automated tests, including the whole daily loop (posting, guessing, answering, leaderboard,
   suggestions, moderator removal, day two built from the subreddit's answers) run against the real server code with
   Redis and Reddit faked in memory.
 
@@ -51,7 +55,8 @@ During the hackathon I built:
 - the Devvit Web app (daily posts, leaderboard, streaks, moderator tools, comments);
 - the subreddit's answers counted into tomorrow's puzzle;
 - real survey data replacing my estimates;
-- player-suggested questions with upvotes;
+- player-suggested questions with upvotes, and a moderator question queue;
+- Fast Money duels, practice mode, stats and an all-time leaderboard, the pinned results comment;
 - "So close!" and "just off the board" feedback, animations, how-to-play;
 - protections against planted answers.
 
