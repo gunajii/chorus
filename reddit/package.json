@@ -13,7 +13,7 @@
     "login": "devvit login",
     "prettier": "prettier --write .",
     "test:types": "tsc --build",
-    "test:unit": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test \"test/*.test.ts\"",
+    "test:unit": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test test/chorus.test.ts",
     "test:flow": "bash test/run-flow.sh",
     "test": "npm run test:unit && npm run test:flow"
   },
