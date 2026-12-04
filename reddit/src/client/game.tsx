@@ -1,35 +1,67 @@
 import './index.css';
 
-import { showLoginPrompt, showShareSheet, showToast } from '@devvit/web/client';
-import { navigateTo } from '@devvit/web/client';
-import { StrictMode, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { navigateTo, showLoginPrompt, showShareSheet, showToast } from '@devvit/web/client';
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { LeaderboardResponse, Slot, StateResponse } from '../shared/api';
-import { pointsFor } from '../shared/chorus';
-import { commentResult, formatCountdown, formatTime, getLeaderboard, getState, sendGuess, sendVote } from './api';
+import type { IdeasResponse, LeaderboardResponse, Slot, StateResponse } from '../shared/api';
+import { MAX_QUESTION_LEN, pointsFor } from '../shared/chorus';
+import {
+  commentResult,
+  formatCountdown,
+  formatTime,
+  getIdeas,
+  getLeaderboard,
+  getState,
+  removeIdea,
+  sendGuess,
+  sendSuggestion,
+  sendUpvote,
+  sendVote,
+} from './api';
 import { Logo } from './Logo';
 
-type Flash = { text: string; tone: 'hit' | 'miss' | 'info' } | null;
+type Tab = 'play' | 'ideas' | 'board';
+type Flash = { text: string; tone: 'hit' | 'miss' | 'close' | 'info'; id: number } | null;
+
+const SEEN_HELP = 'chorus.seenHelp';
+const readFlag = (k: string) => {
+  try {
+    return localStorage.getItem(k) === '1';
+  } catch {
+    return false;
+  }
+};
+const writeFlag = (k: string) => {
+  try {
+    localStorage.setItem(k, '1');
+  } catch {
+    /* storage can be unavailable in the post's frame; the help then shows again next time */
+  }
+};
+
+const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
+
+// ---------- small pieces ----------
 
 const SlotRow = ({ slot, target }: { slot: Slot; target: number }) => (
   <li
-    className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 transition-all ${
+    className={`flex items-center gap-3 rounded-xl border px-3 py-2.5 transition-colors ${
       slot.revealed ? (slot.found ? 'border-violet-400 bg-violet-500/20' : 'border-white/10 bg-white/5') : 'border-white/10 bg-white/[0.03]'
     }`}
   >
     <span className="w-7 h-7 shrink-0 rounded-full grid place-items-center text-xs font-bold bg-white/10">#{slot.rank + 1}</span>
     {slot.revealed ? (
-      <>
-        <span className={`font-bold ${slot.found ? 'text-white' : 'text-white/60'}`}>{slot.label}</span>
+      <span key={`${slot.rank}-${slot.label}`} className="flip-in flex flex-1 items-center gap-2 min-w-0" style={{ animationDelay: `${slot.found ? 0 : slot.rank * 90}ms` }}>
+        <span className={`font-bold truncate ${slot.found ? 'text-white' : 'text-white/60'}`}>{slot.label}</span>
         <span className="ml-auto flex items-center gap-2 text-xs text-violet-200">
-          <span className="hidden sm:block w-20 h-1.5 rounded-full bg-white/10 overflow-hidden">
-            <span className="block h-full bg-violet-400" style={{ width: `${Math.min(100, slot.pct ?? 0)}%` }} />
+          <span className="block w-16 h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <span className="block h-full bg-violet-400" style={{ width: `${Math.min(100, (slot.pct ?? 0) * 2)}%` }} />
           </span>
-          {slot.pct}%
+          <span className="w-8 text-right">{slot.pct}%</span>
         </span>
-      </>
+      </span>
     ) : (
-      <span className="text-white/30 tracking-widest">• • • • •</span>
+      <span className="flex-1 text-white/25 tracking-[0.4em]">•••••</span>
     )}
     <span className={`text-xs font-semibold w-12 text-right ${slot.found ? 'text-violet-200' : 'text-white/30'}`}>
       {pointsFor(target, slot.rank)} pts
@@ -47,19 +79,79 @@ const Countdown = ({ ms }: { ms: number }) => {
   return <span className="font-mono">{formatCountdown(left)}</span>;
 };
 
-const Leaderboard = ({ open }: { open: boolean }) => {
+const COLORS = ['#a78bfa', '#8b5cf6', '#f0abfc', '#fde68a', '#ffffff', '#7c3aed'];
+/** Deterministic pieces for a burst id (a seeded generator keeps rendering pure). */
+function confettiPieces(seed: number) {
+  let x = seed % 2147483647 || 1;
+  const rnd = () => ((x = (x * 48271) % 2147483647) / 2147483647);
+  return Array.from({ length: 36 }, (_, i) => ({
+    left: rnd() * 100,
+    color: COLORS[i % COLORS.length],
+    dx: `${(rnd() - 0.5) * 40}vw`,
+    rot: `${rnd() * 720 - 360}deg`,
+    dur: `${1.6 + rnd() * 1.2}s`,
+    delay: `${rnd() * 0.25}s`,
+  }));
+}
+const Confetti = ({ burst }: { burst: number }) => {
+  const pieces = useMemo(() => confettiPieces(burst), [burst]);
+  if (!burst) return null;
+  return (
+    <div key={burst} aria-hidden="true">
+      {pieces.map((p, i) => (
+        <span
+          key={i}
+          className="confetti"
+          style={{ left: `${p.left}%`, background: p.color, ['--dx' as string]: p.dx, ['--rot' as string]: p.rot, ['--dur' as string]: p.dur, ['--delay' as string]: p.delay }}
+        />
+      ))}
+    </div>
+  );
+};
+
+const HowToPlay = ({ onClose, subreddit }: { onClose: () => void; subreddit: string }) => (
+  <div className="fixed inset-0 z-40 grid place-items-center bg-black/70 p-4" onClick={onClose}>
+    <div className="pop w-full max-w-sm rounded-2xl bg-[#1f1a2e] border border-violet-400/40 p-5" onClick={(e) => e.stopPropagation()}>
+      <div className="flex items-center gap-2">
+        <Logo size={24} />
+        <h2 className="text-lg font-extrabold">How to play</h2>
+      </div>
+      <ol className="mt-3 flex flex-col gap-3 text-sm">
+        <li>
+          <b className="text-violet-300">1 · Guess the crowd.</b> Find the 5 most popular answers to today’s question. You have 7 guesses. The #1 answer is worth
+          100 points, #5 is worth 20.
+        </li>
+        <li>
+          <b className="text-violet-300">2 · Close counts.</b> If a guess is nearly right, you’re told and it doesn’t use a guess.
+        </li>
+        <li>
+          <b className="text-violet-300">3 · Write tomorrow’s puzzle.</b> Answer tomorrow’s question in one word. Tomorrow everyone guesses what r/{subreddit}{' '}
+          said.
+        </li>
+        <li>
+          <b className="text-violet-300">4 · Pick the questions.</b> Suggest a question in Ideas. The most-upvoted one becomes a future puzzle.
+        </li>
+      </ol>
+      <button className="mt-4 w-full rounded-full py-2 font-bold bg-violet-500 hover:bg-violet-400 cursor-pointer" onClick={onClose}>
+        Let’s play
+      </button>
+    </div>
+  </div>
+);
+
+const Leaderboard = () => {
   const [lb, setLb] = useState<LeaderboardResponse | null>(null);
   useEffect(() => {
-    if (open) getLeaderboard().then(setLb).catch(() => setLb(null));
-  }, [open]);
+    getLeaderboard().then(setLb).catch(() => setLb(null));
+  }, []);
   if (!lb) return <p className="text-center text-white/50 py-8">Loading…</p>;
   if (!lb.rows.length) return <p className="text-center text-white/60 py-8">Nobody has finished today’s puzzle yet. Be the first.</p>;
   return (
     <div>
       <ol className="flex flex-col gap-1.5">
         {lb.rows.map((r) => (
-          <li key={r.place} className="flex items-center gap-3 rounded-lg bg-white/5 px-3 py-2 text-sm">
-            <span className="w-6 font-bold text-violet-300">{r.place}</span>
+          <li key={r.place} className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${r.place <= 3 ? 'bg-violet-500/15' : 'bg-white/5'}`}>
+            <span className="w-6 font-bold text-violet-300">{['🥇', '🥈', '🥉'][r.place - 1] ?? r.place}</span>
             <span className="font-semibold truncate">u/{r.username}</span>
             <span className="ml-auto text-white/50 text-xs">{formatTime(r.timeMs)}</span>
             <span className="w-14 text-right font-bold">{r.score}</span>
@@ -71,23 +163,135 @@ const Leaderboard = ({ open }: { open: boolean }) => {
           You: #{lb.me.place} of {lb.players} · {lb.me.score} pts
         </p>
       )}
+      <p className="mt-3 text-center text-xs text-white/40">Ranked by points, then by time.</p>
     </div>
   );
 };
 
+const Ideas = ({ needLogin }: { needLogin: () => boolean }) => {
+  const [data, setData] = useState<IdeasResponse | null>(null);
+  const [q, setQ] = useState('');
+  const [answers, setAnswers] = useState(['', '', '', '', '']);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    getIdeas().then(setData).catch(() => setData(null));
+  }, []);
+
+  const run = async (f: () => Promise<IdeasResponse>, ok?: string) => {
+    if (busy || needLogin()) return;
+    setBusy(true);
+    try {
+      setData(await f());
+      if (ok) showToast(ok);
+      return true;
+    } catch (e) {
+      showToast(errText(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onSuggest = async (e: FormEvent) => {
+    e.preventDefault();
+    if (await run(() => sendSuggestion(q, answers), 'Suggested! Ask others to upvote it.')) {
+      setQ('');
+      setAnswers(['', '', '', '', '']);
+    }
+  };
+
+  if (!data) return <p className="text-center text-white/50 py-8">Loading…</p>;
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-sm text-violet-100">
+        Suggest a question and upvote the ones you like. The top one with {data.needed}+ upvotes becomes a future puzzle.
+      </p>
+      <ol className="flex flex-col gap-1.5">
+        {data.rows.length === 0 && <li className="text-center text-white/50 py-4 text-sm">No suggestions yet. Be the first.</li>}
+        {data.rows.map((r) => (
+          <li key={r.id} className="flex items-center gap-3 rounded-xl bg-white/5 border border-white/10 px-3 py-2">
+            <button
+              disabled={r.upvoted || busy}
+              onClick={() => void run(() => sendUpvote(r.id))}
+              className={`flex flex-col items-center w-10 shrink-0 rounded-lg py-1 text-xs font-bold cursor-pointer ${r.upvoted ? 'bg-violet-500 text-white' : 'bg-white/10 text-violet-200 hover:bg-white/20'}`}
+              aria-label={r.upvoted ? 'Upvoted' : 'Upvote'}
+            >
+              ▲<span>{r.upvotes}</span>
+            </button>
+            <div className="min-w-0">
+              <p className="font-semibold leading-snug">{r.question}</p>
+              <p className="text-xs text-white/50">by u/{r.by}</p>
+            </div>
+            {data.isMod && (
+              <button className="ml-auto text-xs text-rose-300 hover:text-rose-200 cursor-pointer" onClick={() => void run(() => removeIdea(r.id), 'Removed')}>
+                Remove
+              </button>
+            )}
+          </li>
+        ))}
+      </ol>
+      {data.canSuggest ? (
+        <form onSubmit={onSuggest} className="rounded-2xl border border-violet-400/40 bg-violet-500/10 p-3 flex flex-col gap-2">
+          <p className="text-xs uppercase tracking-wider text-violet-300 font-bold">Suggest a question</p>
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            maxLength={MAX_QUESTION_LEN}
+            placeholder="e.g. Best snack at the movies?"
+            className="rounded-xl bg-white/10 border border-white/15 px-3 py-2 outline-none focus:border-violet-400 placeholder:text-white/40"
+          />
+          <p className="text-xs text-white/60">3 to 5 one-word answers you expect, most popular first:</p>
+          <div className="grid grid-cols-2 gap-1.5">
+            {answers.map((a, i) => (
+              <input
+                key={i}
+                value={a}
+                maxLength={20}
+                onChange={(e) => setAnswers(answers.map((x, j) => (j === i ? e.target.value : x)))}
+                placeholder={i < 3 ? `Answer ${i + 1}` : `Answer ${i + 1} (optional)`}
+                className="min-w-0 rounded-lg bg-white/10 border border-white/15 px-2 py-1.5 text-sm outline-none focus:border-violet-400 placeholder:text-white/35"
+              />
+            ))}
+          </div>
+          <button disabled={busy || !q.trim()} className="rounded-xl py-2 font-bold bg-violet-500 hover:bg-violet-400 disabled:opacity-40 cursor-pointer">
+            Suggest
+          </button>
+        </form>
+      ) : (
+        <p className="text-center text-xs text-white/50">You can suggest one question a day.</p>
+      )}
+    </div>
+  );
+};
+
+// ---------- the game ----------
+
 export const App = () => {
   const [s, setS] = useState<StateResponse | null>(null);
   const [failed, setFailed] = useState(false);
-  const [tab, setTab] = useState<'play' | 'board'>('play');
+  const [tab, setTab] = useState<Tab>('play');
   const [guess, setGuess] = useState('');
   const [answer, setAnswer] = useState('');
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useState<Flash>(null);
+  const [shake, setShake] = useState(0);
+  const [burst, setBurst] = useState(0);
+  const [help, setHelp] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    getState().then(setS).catch(() => setFailed(true));
+    getState()
+      .then((st) => {
+        setS(st);
+        if (!readFlag(SEEN_HELP) && st.guessesUsed === 0) setHelp(true);
+      })
+      .catch(() => setFailed(true));
   }, []);
+
+  const closeHelp = () => {
+    writeFlag(SEEN_HELP);
+    setHelp(false);
+  };
 
   const needLogin = useCallback(() => {
     if (s && !s.username) {
@@ -105,17 +309,23 @@ export const App = () => {
       const r = await sendGuess(guess.trim());
       setS(r);
       const { last } = r;
-      setFlash(
-        last.duplicate
-          ? { text: `You already guessed ${last.label}`, tone: 'info' }
-          : last.hit && last.rank !== null
-            ? { text: `${last.label} is #${last.rank + 1}! +${pointsFor(r.target, last.rank)}`, tone: 'hit' }
-            : { text: `${last.label} isn’t in the top ${r.target}`, tone: 'miss' }
-      );
+      const id = Date.now();
+      if (last.close) {
+        setFlash({ text: `So close! Check the spelling. No guess used.`, tone: 'close', id });
+      } else if (last.duplicate) {
+        setFlash({ text: `You already guessed ${last.label}`, tone: 'info', id });
+      } else if (last.hit && last.rank !== null) {
+        setFlash({ text: `${last.label} is #${last.rank + 1}! +${pointsFor(r.target, last.rank)}`, tone: 'hit', id });
+        if (last.rank === 0 || (r.over && r.result && r.result.found === r.target)) setBurst(id);
+      } else {
+        setFlash({ text: `${last.label} isn’t in the top ${r.target}`, tone: 'miss', id });
+        setShake(id);
+      }
+      if (last.close) return; // keep the word so it can be corrected
       setGuess('');
       input.current?.focus();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Something went wrong');
+      showToast(errText(err));
     } finally {
       setBusy(false);
     }
@@ -130,21 +340,18 @@ export const App = () => {
       setAnswer('');
       showToast('Your answer is in. See you tomorrow!');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Something went wrong');
+      showToast(errText(err));
     } finally {
       setBusy(false);
     }
   };
-
-  const shareText = (st: StateResponse) =>
-    st.result ? `Chorus #${st.number} on r/${st.subreddit}\n${st.result.grid} ${st.result.found}/${st.target} · ${st.result.score} pts` : '';
 
   const onComment = async () => {
     try {
       await commentResult();
       showToast('Posted your result as a comment');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not comment');
+      showToast(errText(err));
     }
   };
 
@@ -152,13 +359,24 @@ export const App = () => {
   if (!s) return <Shell><p className="text-center py-16 text-white/50">Loading…</p></Shell>;
 
   const left = s.budget - s.guessesUsed;
+  const shareText = s.result ? `Chorus #${s.number} on r/${s.subreddit}\n${s.result.grid} ${s.result.found}/${s.target} · ${s.result.score} pts` : '';
+  const flashColor = { hit: 'text-violet-200 font-semibold', miss: 'text-rose-300', close: 'text-amber-200 font-semibold', info: 'text-white/70' };
+
   return (
     <Shell>
+      <Confetti burst={burst} />
+      {help && <HowToPlay onClose={closeHelp} subreddit={s.subreddit} />}
+
       <header className="flex items-center gap-2">
         <Logo size={26} />
         <span className="font-extrabold text-lg tracking-tight">Chorus</span>
         <span className="text-sm text-violet-300 font-semibold">#{s.number}</span>
-        <span className="ml-auto text-xs text-violet-200">{s.streak.cur > 0 ? `🔥 ${s.streak.cur}` : ''}</span>
+        <span className="ml-auto flex items-center gap-2 text-sm">
+          {s.streak.cur > 0 && <span title={`Best: ${s.streak.best}`}>🔥 {s.streak.cur}</span>}
+          <button className="w-7 h-7 rounded-full bg-white/10 hover:bg-white/20 font-bold cursor-pointer" onClick={() => setHelp(true)} aria-label="How to play">
+            ?
+          </button>
+        </span>
       </header>
 
       {s.stale && (
@@ -170,24 +388,31 @@ export const App = () => {
         </button>
       )}
 
-      <nav className="grid grid-cols-2 gap-1 rounded-full bg-white/5 p-1 text-sm font-semibold">
-        {(['play', 'board'] as const).map((t) => (
+      <nav className="grid grid-cols-3 gap-1 rounded-full bg-white/5 p-1 text-sm font-semibold">
+        {(
+          [
+            ['play', 'Today'],
+            ['ideas', 'Ideas'],
+            ['board', `Top (${s.players})`],
+          ] as const
+        ).map(([t, label]) => (
           <button key={t} className={`rounded-full py-1.5 cursor-pointer ${tab === t ? 'bg-violet-500 text-white' : 'text-white/60'}`} onClick={() => setTab(t)}>
-            {t === 'play' ? 'Today' : `Leaderboard (${s.players})`}
+            {label}
           </button>
         ))}
       </nav>
 
-      {tab === 'board' ? (
-        <Leaderboard open={tab === 'board'} />
-      ) : (
+      {tab === 'board' && <Leaderboard />}
+      {tab === 'ideas' && <Ideas needLogin={needLogin} />}
+      {tab === 'play' && (
         <>
           <section className="text-center">
             <h1 className="text-2xl font-extrabold leading-tight">{s.question}</h1>
             <p className="mt-1 text-xs text-violet-200">
               {s.isSeedOnly
-                ? `Day one: the answers come from the Chorus crowd. From tomorrow, they come from r/${s.subreddit}.`
-                : `Built from ${s.voters} answer${s.voters === 1 ? '' : 's'} r/${s.subreddit} gave yesterday, plus a small starting crowd.`}
+                ? `Day one: these answers come from the Chorus crowd. From tomorrow, they come from r/${s.subreddit}.`
+                : `The top answers from ${s.voters} ${s.voters === 1 ? 'person' : 'people'} in r/${s.subreddit} yesterday, blended with a small starting crowd.`}
+              {s.questionBy ? ` Question by u/${s.questionBy}.` : ''}
             </p>
           </section>
 
@@ -199,7 +424,7 @@ export const App = () => {
 
           {!s.over ? (
             <form onSubmit={onGuess} className="flex flex-col gap-2">
-              <div className="flex gap-2">
+              <div key={shake} className={`flex gap-2 ${shake ? 'shake' : ''}`}>
                 <input
                   ref={input}
                   value={guess}
@@ -207,36 +432,41 @@ export const App = () => {
                   maxLength={40}
                   placeholder="One-word guess"
                   autoComplete="off"
+                  autoCapitalize="off"
                   className="flex-1 min-w-0 rounded-xl bg-white/10 border border-white/15 px-3 py-2.5 outline-none focus:border-violet-400 placeholder:text-white/40"
                 />
                 <button disabled={busy || !guess.trim()} className="rounded-xl px-4 font-bold bg-violet-500 hover:bg-violet-400 disabled:opacity-40 cursor-pointer">
                   Guess
                 </button>
               </div>
-              <div className="flex items-center justify-between text-xs text-white/60">
-                <span aria-label={`${left} guesses left`}>
+              <div className="flex items-center justify-between gap-2 text-xs text-white/60 min-h-5">
+                <span className="shrink-0" aria-label={`${left} guesses left`}>
                   {Array.from({ length: s.budget }, (_, i) => (
-                    <span key={i} className={`inline-block w-2 h-2 rounded-full mr-1 ${i < left ? 'bg-violet-400' : 'bg-white/15'}`} />
+                    <span key={i} className={`inline-block w-2 h-2 rounded-full mr-1 transition-colors ${i < left ? 'bg-violet-400' : 'bg-white/15'}`} />
                   ))}
                   {left} left
                 </span>
                 {flash && (
-                  <span className={flash.tone === 'hit' ? 'text-violet-200 font-semibold' : flash.tone === 'miss' ? 'text-rose-300' : 'text-white/70'}>{flash.text}</span>
+                  <span key={flash.id} className={`pop text-right ${flashColor[flash.tone]}`}>
+                    {flash.text}
+                  </span>
                 )}
               </div>
               {s.misses.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {s.misses.map((m) => (
-                    <span key={m} className="rounded-full bg-rose-400/10 border border-rose-300/30 px-2 py-0.5 text-xs text-rose-200 line-through">{m}</span>
+                    <span key={m} className="rounded-full bg-rose-400/10 border border-rose-300/30 px-2 py-0.5 text-xs text-rose-200 line-through">
+                      {m}
+                    </span>
                   ))}
                 </div>
               )}
             </form>
           ) : (
             s.result && (
-              <section className="rounded-2xl bg-white/5 border border-white/10 p-4 text-center">
+              <section className="pop rounded-2xl bg-white/5 border border-white/10 p-4 text-center">
                 <div className="text-3xl tracking-widest">{s.result.grid}</div>
-                <div className="mt-1 text-3xl font-extrabold">{s.result.score} pts</div>
+                <div className="mt-1 text-4xl font-extrabold">{s.result.score} pts</div>
                 <div className="text-sm text-violet-200">
                   {s.result.found}/{s.target} found · {formatTime(s.result.timeMs)} · #{s.result.place} of {s.result.players} today
                 </div>
@@ -246,7 +476,7 @@ export const App = () => {
                   </button>
                   <button
                     className="rounded-full px-4 py-1.5 text-sm font-bold bg-white/10 hover:bg-white/20 cursor-pointer"
-                    onClick={() => void showShareSheet({ title: `Chorus #${s.number}`, text: shareText(s) })}
+                    onClick={() => void showShareSheet({ title: `Chorus #${s.number}`, text: shareText })}
                   >
                     Share
                   </button>
@@ -255,12 +485,14 @@ export const App = () => {
             )
           )}
 
-          <section className="rounded-2xl border border-violet-400/40 bg-violet-500/10 p-4">
+          <section className={`rounded-2xl border p-4 ${s.over && !s.vote.mine ? 'border-violet-300 bg-violet-500/20 pop' : 'border-violet-400/40 bg-violet-500/10'}`}>
             <p className="text-xs uppercase tracking-wider text-violet-300 font-bold">Write tomorrow’s puzzle</p>
             <p className="mt-1 font-bold">{s.vote.question}</p>
+            {s.vote.by && <p className="text-xs text-white/50">Suggested by u/{s.vote.by}</p>}
             {s.vote.mine ? (
               <p className="mt-2 text-sm text-violet-100">
-                You answered <b>{s.vote.mine}</b>. {s.vote.voters} {s.vote.voters === 1 ? 'person has' : 'people have'} answered so far. Tomorrow, everyone guesses the top 5.
+                You answered <b>{s.vote.mine}</b>. {s.vote.voters} {s.vote.voters === 1 ? 'person has' : 'people have'} answered so far. Tomorrow, everyone guesses
+                the top 5.
               </p>
             ) : (
               <form onSubmit={onVote} className="mt-2 flex gap-2">

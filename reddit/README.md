@@ -16,6 +16,11 @@ The web version of Chorus (Next.js + Supabase, the rest of this repository) came
 - **Fair and hard to game:** the answer key is frozen when the day starts, so it is the same for everyone. Answers are
   checked on the server and never sent to the browser before they are revealed. An answer the seed doesn't know needs
   3 different people to enter the top 5, and answers shown to the subreddit are filtered.
+- **Close counts:** a guess within two letters of an answer (or the start of one) is called "so close" and doesn't
+  use a guess. The answer itself is never shown.
+- **Players pick the questions:** anyone can suggest a question with 3–5 example answers (one a day) and upvote
+  others. The top suggestion with 3+ upvotes becomes the next open puzzle, credited to its author. Moderators can
+  remove suggestions.
 - **Reddit-native:** a new post every day at 00:00 UTC, a daily leaderboard of usernames, streaks, and
   "Comment my result" posts your emoji grid as a comment from your account.
 
@@ -37,4 +42,4 @@ Moderators can post the day's puzzle from the subreddit menu ("Post today's Chor
 | `src/server/core/game.ts` | Redis storage and the game flow (per subreddit) |
 | `src/server/routes/` | `/api` for the post, plus the menu, install trigger and daily scheduler |
 | `src/client/` | `splash.tsx` (the card in the feed) and `game.tsx` (the game) |
-| `test/` | `npm run test:unit` |
+| `test/` | `npm test`: the rules (`chorus.test.ts`) and the whole daily loop against the real server code with Redis and Reddit faked in memory (`flow.test.ts`) |

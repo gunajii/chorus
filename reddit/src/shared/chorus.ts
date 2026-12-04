@@ -98,6 +98,47 @@ export function isAcceptableAnswer(raw: string): boolean {
 }
 
 /**
+ * A near miss: the guess is within 2 letters of an answer not found yet (both 4+ letters), or one starts with the other
+ * ("pepper" / "pepperoni"). The player is told "close" and keeps the guess; the answer itself is never revealed.
+ */
+export function isClose(snap: Snapshot, guesses: Guess[], key: string): boolean {
+  if (key.length < 4) return false;
+  const found = new Set(guesses.filter((g) => g.hit).map((g) => g.key));
+  return snap.ranked.some((r) => {
+    if (found.has(r.k) || r.k === key || r.k.length < 4) return false;
+    return editDistance(key, r.k, 2) <= 2 || r.k.startsWith(key) || key.startsWith(r.k);
+  });
+}
+
+export const MAX_QUESTION_LEN = 90;
+
+/**
+ * A question a player suggests: 10–90 characters ending in "?", with 3 to 5 different one-word example answers, most
+ * likely first. The examples are its starting crowd; the subreddit's own answers take over once people vote.
+ */
+export function suggestionToPrompt(question: string, answers: string[]): Prompt | string {
+  const q = (question || '').trim().replace(/\s+/g, ' ');
+  if (q.length < 10 || q.length > MAX_QUESTION_LEN) return `The question needs 10 to ${MAX_QUESTION_LEN} characters.`;
+  if (!q.endsWith('?')) return 'End the question with a question mark.';
+  if (BLOCKED.some((b) => norm(q).includes(b))) return 'Please keep the question friendly.';
+  const seen = new Set<string>();
+  const o: Option[] = [];
+  for (const raw of answers) {
+    const a = (raw || '').trim();
+    if (!a) continue;
+    if (!isAcceptableAnswer(a)) return `“${a}” isn’t a one-word answer.`;
+    const k = norm(a);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    o.push({ l: titleCase(a), k, w: 0 });
+  }
+  if (o.length < 3) return 'Give at least 3 different example answers.';
+  const list = o.slice(0, 5);
+  list.forEach((x, i) => (x.w = list.length - i)); // 5, 4, 3, 2, 1: the suggester's order
+  return { q, o: list };
+}
+
+/**
  * The answer key for a puzzle: seed shares blended with the subreddit's vote shares, weight PRIOR_K / (PRIOR_K + voters)
  * on the seed. Answers the seed doesn't know need MIN_SUPPORT voters. Ties keep the seed order.
  */

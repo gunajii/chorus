@@ -9,6 +9,9 @@
 //   lb:<n>                   sorted set: userId → score × 1e7 − seconds (higher is better)
 //   names                    hash: userId → username
 //   streak                   hash: userId → { last, cur, best } (JSON)
+//   questions                hash: n → the question used on day n (JSON), fixed the first time it is needed
+//   ideas                    hash: id → a player-suggested question (JSON); ideas:rank sorted set id → upvotes
+//   idea-up:<id>             hash: userId → 1 (one upvote each); suggested:<day> hash: userId → id (one a day)
 import { context, redis, reddit } from '@devvit/web/server';
 import {
   applyGuess,
@@ -16,6 +19,8 @@ import {
   dayKey,
   dayNumber,
   isAcceptableAnswer,
+  isClose,
+  suggestionToPrompt,
   isOver,
   msToNextDay,
   nextStreak,
@@ -30,7 +35,7 @@ import {
   type VoteTally,
 } from '../../shared/chorus';
 import { PROMPTS } from '../../shared/prompts';
-import type { LeaderboardResponse, LeaderboardRow, Result, Slot, StateResponse } from '../../shared/api';
+import type { IdeaRow, IdeasResponse, LeaderboardResponse, LeaderboardRow, Result, Slot, StateResponse } from '../../shared/api';
 
 const KEEP_S = 60 * 60 * 24 * 45; // per-day keys expire after 45 days
 
@@ -49,7 +54,38 @@ export async function today(): Promise<{ day: string; n: number }> {
   return { day, n: Math.max(0, dayNumber(start, day)) };
 }
 
-const promptFor = (n: number): Prompt => promptAt(PROMPTS, n);
+type StoredPrompt = Prompt & { by?: string };
+type Idea = { id: string; q: string; o: Prompt['o']; by: string; at: number };
+
+export const IDEA_MIN_UPVOTES = 3; // a suggestion needs 3 upvotes (its author's included) to be scheduled
+
+/**
+ * The question for day n. The first time it is needed (the day before, when the subreddit starts answering it), the
+ * most-upvoted player suggestion with at least IDEA_MIN_UPVOTES takes the slot; otherwise the built-in bank does.
+ */
+async function promptFor(n: number): Promise<StoredPrompt> {
+  const saved = await redis.hGet('questions', String(n));
+  if (saved) return JSON.parse(saved) as StoredPrompt;
+  let pick: StoredPrompt = promptAt(PROMPTS, n);
+  let ideaId: string | null = null;
+  const top = await redis.zRange('ideas:rank', 0, 0, { by: 'rank', reverse: true });
+  if (top[0] && top[0].score >= IDEA_MIN_UPVOTES) {
+    const raw = await redis.hGet('ideas', top[0].member);
+    if (raw) {
+      const idea = JSON.parse(raw) as Idea;
+      pick = { q: idea.q, o: idea.o, by: idea.by };
+      ideaId = idea.id;
+    }
+  }
+  if (await redis.hSetNX('questions', String(n), JSON.stringify(pick))) {
+    if (ideaId) {
+      await redis.zRem('ideas:rank', [ideaId]);
+      await redis.hDel('ideas', [ideaId]);
+    }
+    return pick;
+  }
+  return JSON.parse((await redis.hGet('questions', String(n)))!) as StoredPrompt;
+}
 
 async function tally(n: number): Promise<VoteTally> {
   const [raw, labels, voters] = await Promise.all([redis.hGetAll(`votes:${n}`), redis.hGetAll(`labels:${n}`), redis.hLen(`voted:${n}`)]);
@@ -62,7 +98,7 @@ async function tally(n: number): Promise<VoteTally> {
 export async function snapshot(n: number): Promise<Snapshot> {
   const saved = await redis.get(`snap:${n}`);
   if (saved) return JSON.parse(saved) as Snapshot;
-  const snap = buildSnapshot(promptFor(n), await tally(n));
+  const snap = buildSnapshot(await promptFor(n), await tally(n));
   await redis.set(`snap:${n}`, JSON.stringify(snap));
   await redis.expire(`snap:${n}`, KEEP_S);
   return snap;
@@ -125,7 +161,7 @@ export async function buildState(userId: string | undefined, username: string | 
     };
   }
 
-  const votePrompt = promptFor(n + 1);
+  const [prompt, votePrompt] = await Promise.all([promptFor(n), promptFor(n + 1)]);
   let mine: string | null = null;
   if (myVote) mine = (await redis.hGet(`labels:${n + 1}`, myVote)) ?? votePrompt.o.find((o) => o.k === myVote)?.l ?? titleCase(myVote);
 
@@ -140,7 +176,8 @@ export async function buildState(userId: string | undefined, username: string | 
     subreddit: context.subredditName ?? 'this subreddit',
     username,
     number: n + 1,
-    question: promptFor(n).q,
+    question: prompt.q,
+    questionBy: prompt.by ?? null,
     isSeedOnly: snap.voters === 0,
     voters: snap.voters,
     target: snap.target,
@@ -152,7 +189,7 @@ export async function buildState(userId: string | undefined, username: string | 
     result,
     players,
     streak: { cur: s?.cur ?? 0, best: streak?.best ?? 0 },
-    vote: { question: votePrompt.q, mine, voters: voteVoters },
+    vote: { question: votePrompt.q, by: votePrompt.by ?? null, mine, voters: voteVoters },
     nextResetMs: msToNextDay(Date.now()),
     stale,
   };
@@ -162,15 +199,21 @@ export async function guess(userId: string, username: string, raw: string) {
   const { day, n } = await today();
   const snap = await snapshot(n);
   const extra = Object.fromEntries(snap.ranked.map((r) => [r.k, r.l]));
-  const key = resolveKey(promptFor(n), raw.slice(0, 40), extra);
+  const key = resolveKey(await promptFor(n), raw.slice(0, 40), extra);
   const label = titleCase(raw.slice(0, 40));
   const game: Game = (await loadGame(n, userId)) ?? { guesses: [], startedAt: Date.now() };
-  if (isOver(snap, game.guesses)) return { label, hit: false, rank: null, duplicate: false };
+  if (isOver(snap, game.guesses)) return { label, hit: false, rank: null, duplicate: false, close: false };
 
   const next = applyGuess(snap, game.guesses, key, label);
   if (!next) {
     const prev = game.guesses.find((g) => g.key === key);
-    return { label: prev?.label ?? label, hit: prev?.hit ?? false, rank: prev?.rank ?? null, duplicate: true };
+    return { label: prev?.label ?? label, hit: prev?.hit ?? false, rank: prev?.rank ?? null, duplicate: true, close: false };
+  }
+  // a near miss costs nothing, once per guess word
+  if (!next[next.length - 1]!.hit && isClose(snap, game.guesses, key)) {
+    const seen = await redis.hSetNX(`close:${n}:${userId}`, key, '1');
+    await redis.expire(`close:${n}:${userId}`, KEEP_S);
+    if (seen) return { label, hit: false, rank: null, duplicate: false, close: true };
   }
   game.guesses = next;
   const last = next[next.length - 1]!;
@@ -183,7 +226,7 @@ export async function guess(userId: string, username: string, raw: string) {
     await redis.hSet('streak', { [userId]: JSON.stringify(nextStreak(await readStreak(userId), day)) });
   }
   await saveGame(n, userId, game);
-  return { label: last.label, hit: last.hit, rank: last.rank, duplicate: false };
+  return { label: last.label, hit: last.hit, rank: last.rank, duplicate: false, close: false };
 }
 
 /** One answer per person for tomorrow's question. Returns an error message, or null when saved. */
@@ -191,7 +234,7 @@ export async function vote(userId: string, raw: string): Promise<string | null> 
   if (!isAcceptableAnswer(raw)) return 'One word, please (no more than 20 letters).';
   const { n } = await today();
   const target = n + 1;
-  const prompt = promptFor(target);
+  const prompt = await promptFor(target);
   const key = resolveKey(prompt, raw, await redis.hGetAll(`labels:${target}`));
   if (!key) return 'One word, please.';
   const first = await redis.hSetNX(`voted:${target}`, userId, key);
@@ -228,11 +271,73 @@ export async function ensureTodayPost(): Promise<{ id: string; created: boolean 
   const { day, n } = await today();
   const existing = await redis.hGet('meta', `post:${day}`);
   if (existing) return { id: existing, created: false };
+  const { q } = await promptFor(n);
   const post = await reddit.submitCustomPost({
-    title: `Chorus #${n + 1}: ${promptFor(n).q} Guess what r/${context.subredditName} said`,
+    title: `Chorus #${n + 1}: ${q} Guess what r/${context.subredditName} said`,
     postData: { day },
-    textFallback: { text: `Chorus #${n + 1}: ${promptFor(n).q} Open this post on the Reddit app or new Reddit to play.` },
+    textFallback: { text: `Chorus #${n + 1}: ${q} Open this post on the Reddit app or new Reddit to play.` },
   });
   await redis.hSet('meta', { [`post:${day}`]: post.id });
   return { id: post.id, created: true };
+}
+
+// ---- player-suggested questions ----
+
+async function isMod(username: string | null): Promise<boolean> {
+  if (!username || !context.subredditName) return false;
+  try {
+    const mods = await reddit.getModerators({ subredditName: context.subredditName, username }).all();
+    return mods.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function ideas(userId: string | undefined, username: string | null): Promise<IdeasResponse> {
+  const { day } = await today();
+  const top = await redis.zRange('ideas:rank', 0, 19, { by: 'rank', reverse: true });
+  const raws = top.length ? await redis.hMGet('ideas', top.map((t) => t.member)) : [];
+  const mine = userId ? await Promise.all(top.map((t) => redis.hGet(`idea-up:${t.member}`, userId))) : [];
+  const rows: IdeaRow[] = [];
+  top.forEach((t, i) => {
+    const raw = raws[i];
+    if (!raw) return;
+    const idea = JSON.parse(raw) as Idea;
+    rows.push({ id: idea.id, question: idea.q, by: idea.by, upvotes: t.score, upvoted: !!mine[i] });
+  });
+  return {
+    type: 'ideas',
+    rows,
+    needed: IDEA_MIN_UPVOTES,
+    canSuggest: !!userId && !(await redis.hGet(`suggested:${day}`, userId)),
+    isMod: await isMod(username),
+  };
+}
+
+export async function suggest(userId: string, username: string, question: string, answers: string[]): Promise<string | null> {
+  const prompt = suggestionToPrompt(question, answers);
+  if (typeof prompt === 'string') return prompt;
+  const { day } = await today();
+  if (!(await redis.hSetNX(`suggested:${day}`, userId, '1'))) return 'You can suggest one question a day.';
+  await redis.expire(`suggested:${day}`, KEEP_S);
+  const id = `i${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+  const idea: Idea = { id, q: prompt.q, o: prompt.o, by: username, at: Date.now() };
+  await redis.hSet('ideas', { [id]: JSON.stringify(idea) });
+  await redis.hSet(`idea-up:${id}`, { [userId]: '1' }); // the author's own upvote
+  await redis.zAdd('ideas:rank', { member: id, score: 1 });
+  return null;
+}
+
+export async function upvote(userId: string, id: string): Promise<string | null> {
+  if (!(await redis.hGet('ideas', id))) return 'That suggestion is gone.';
+  if (!(await redis.hSetNX(`idea-up:${id}`, userId, '1'))) return 'You already upvoted it.';
+  await redis.zIncrBy('ideas:rank', id, 1);
+  return null;
+}
+
+export async function removeIdea(username: string | null, id: string): Promise<string | null> {
+  if (!(await isMod(username))) return 'Only moderators can remove suggestions.';
+  await redis.zRem('ideas:rank', [id]);
+  await redis.hDel('ideas', [id]);
+  return null;
 }

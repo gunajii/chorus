@@ -1,4 +1,4 @@
-import type { ErrorResponse, GuessResponse, LeaderboardResponse, StateResponse } from '../shared/api';
+import type { ErrorResponse, GuessResponse, IdeasResponse, LeaderboardResponse, StateResponse } from '../shared/api';
 
 async function call<T>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -11,6 +11,10 @@ export const getState = () => call<StateResponse>('/api/state');
 export const sendGuess = (guess: string) => call<GuessResponse>('/api/guess', { guess });
 export const sendVote = (answer: string) => call<StateResponse>('/api/vote', { answer });
 export const getLeaderboard = () => call<LeaderboardResponse>('/api/leaderboard');
+export const getIdeas = () => call<IdeasResponse>('/api/ideas');
+export const sendSuggestion = (question: string, answers: string[]) => call<IdeasResponse>('/api/ideas', { question, answers });
+export const sendUpvote = (id: string) => call<IdeasResponse>(`/api/ideas/${encodeURIComponent(id)}/up`, {});
+export const removeIdea = (id: string) => call<IdeasResponse>(`/api/ideas/${encodeURIComponent(id)}/remove`, {});
 export const commentResult = () => call<{ status: 'ok' }>('/api/share-comment', {});
 
 export function formatTime(ms: number): string {

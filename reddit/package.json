@@ -13,7 +13,9 @@
     "login": "devvit login",
     "prettier": "prettier --write .",
     "test:types": "tsc --build",
-    "test:unit": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test \"test/*.test.ts\""
+    "test:unit": "node --experimental-strip-types --no-warnings=ExperimentalWarning --test \"test/*.test.ts\"",
+    "test:flow": "bash test/run-flow.sh",
+    "test": "npm run test:unit && npm run test:flow"
   },
   "engines": {
     "node": ">=24.0.0"
@@ -40,6 +42,7 @@
     "globals": "17.14.0",
     "prettier": "3.9.10",
     "tailwindcss": "4.3.5",
+    "tsx": "^4.19.2",
     "typescript": "6.0.3",
     "typescript-eslint": "8.72.2",
     "vite": "8.3.7"

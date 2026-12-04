@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { context, reddit } from '@devvit/web/server';
-import type { ErrorResponse, GuessRequest, GuessResponse, LeaderboardResponse, StateResponse, VoteRequest } from '../../shared/api';
-import { buildState, guess, leaderboard, today, vote } from '../core/game';
+import type { ErrorResponse, GuessRequest, GuessResponse, IdeasResponse, LeaderboardResponse, StateResponse, SuggestRequest, VoteRequest } from '../../shared/api';
+import { buildState, guess, ideas, leaderboard, removeIdea, suggest, today, upvote, vote } from '../core/game';
 
 export const api = new Hono();
 
@@ -51,4 +51,36 @@ api.post('/share-comment', async (c) => {
     console.error('share-comment failed', e);
     return c.json(err('Could not post the comment.'), 500);
   }
+});
+
+api.get('/ideas', async (c) => {
+  const username = (await reddit.getCurrentUsername()) ?? null;
+  return c.json<IdeasResponse>(await ideas(context.userId, username));
+});
+
+api.post('/ideas', async (c) => {
+  const { userId } = context;
+  if (!userId) return c.json(err('Log in to suggest a question.'), 401);
+  const body = await c.req.json<SuggestRequest>().catch(() => null);
+  const username = (await reddit.getCurrentUsername()) ?? 'someone';
+  const answers = Array.isArray(body?.answers) ? body.answers.slice(0, 5).map((a) => String(a).slice(0, 30)) : [];
+  const problem = await suggest(userId, username, String(body?.question ?? '').slice(0, 200), answers);
+  if (problem) return c.json(err(problem), 400);
+  return c.json<IdeasResponse>(await ideas(userId, username));
+});
+
+api.post('/ideas/:id/up', async (c) => {
+  const { userId } = context;
+  if (!userId) return c.json(err('Log in to upvote.'), 401);
+  const problem = await upvote(userId, c.req.param('id'));
+  if (problem) return c.json(err(problem), 400);
+  const username = (await reddit.getCurrentUsername()) ?? null;
+  return c.json<IdeasResponse>(await ideas(userId, username));
+});
+
+api.post('/ideas/:id/remove', async (c) => {
+  const username = (await reddit.getCurrentUsername()) ?? null;
+  const problem = await removeIdea(username, c.req.param('id'));
+  if (problem) return c.json(err(problem), 403);
+  return c.json<IdeasResponse>(await ideas(context.userId, username));
 });

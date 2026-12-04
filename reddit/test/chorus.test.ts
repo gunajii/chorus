@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyGuess, buildSnapshot, dayNumber, isAcceptableAnswer, isOver, nextStreak, resolveKey, scoreOf, shareGrid, type Prompt } from '../src/shared/chorus.ts';
+import { applyGuess, buildSnapshot, isClose, suggestionToPrompt, dayNumber, isAcceptableAnswer, isOver, nextStreak, resolveKey, scoreOf, shareGrid, type Prompt } from '../src/shared/chorus.ts';
 import { PROMPTS } from '../src/shared/prompts.ts';
 
 const pizza: Prompt = PROMPTS[0]!; // pepperoni 30, cheese 22, mushroom 16, chicken 14, onion 9, pineapple 9
@@ -68,4 +68,24 @@ test('days and streaks', () => {
   assert.equal(b.cur, 2);
   const c = nextStreak(b, '2026-12-07');
   assert.deepEqual([c.cur, c.best], [1, 2]);
+});
+
+test('near misses are "close" without naming the answer', () => {
+  const s = buildSnapshot(pizza, none);
+  assert.ok(isClose(s, [], 'peperonni')); // two letters off
+  assert.ok(isClose(s, [], 'mush')); // start of "mushroom"
+  assert.ok(!isClose(s, [], 'olive'));
+  assert.ok(!isClose(s, [], 'ham')); // too short to judge
+  const found = applyGuess(s, [], 'mushroom', 'Mushroom')!;
+  assert.ok(!isClose(s, found, 'mush')); // already found: no hint
+});
+
+test('player-suggested questions are checked', () => {
+  const ok = suggestionToPrompt('  Best   snack at the movies?', ['Popcorn', 'Nachos', 'popcorn', 'Candy']);
+  assert.ok(typeof ok !== 'string');
+  assert.equal(ok.q, 'Best snack at the movies?');
+  assert.deepEqual(ok.o.map((o) => [o.k, o.w]), [['popcorn', 3], ['nachos', 2], ['candy', 1]]);
+  assert.equal(typeof suggestionToPrompt('Best snack at the movies', ['a1', 'b2', 'c3']), 'string'); // no "?"
+  assert.equal(typeof suggestionToPrompt('Best snack at the movies?', ['Popcorn', 'Nachos']), 'string'); // too few
+  assert.equal(typeof suggestionToPrompt('Best snack at the movies?', ['Popcorn', 'Nachos', 'shit']), 'string');
 });
