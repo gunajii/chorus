@@ -11,7 +11,8 @@ export type StateResponse = {
   number: number; // Chorus #N in this subreddit
   question: string;
   questionBy: string | null; // a player's suggestion, or null for a built-in question
-  isSeedOnly: boolean; // day 1: nobody in the subreddit has voted yet
+  source: 'survey' | 'player'; // starting answers: a published survey, or the suggester's examples
+  respondents: number; // people in the survey (0 for a player's question)
   voters: number; // subreddit answers behind today's puzzle
   target: number;
   budget: number;

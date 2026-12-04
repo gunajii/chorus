@@ -2,7 +2,7 @@
 //
 //   meta                     hash: start (first day, YYYY-MM-DD), post:<day> (that day's post id)
 //   votes:<n>                hash: answer key → voters, for the question of puzzle n (collected the day before)
-//   labels:<n>               hash: answer key → label as first typed (for answers the seed doesn't know)
+//   labels:<n>               hash: answer key → label as first typed (for answers the survey doesn't have)
 //   voted:<n>                hash: userId → answer key (one vote per person)
 //   snap:<n>                 the frozen answer key for puzzle n (JSON), built when day n first starts
 //   game:<n>:<userId>        that player's guesses (JSON)
@@ -35,7 +35,7 @@ import {
   type Snapshot,
   type VoteTally,
 } from '../../shared/chorus';
-import { PROMPTS } from '../../shared/prompts';
+import { SURVEY } from '../../shared/survey';
 import type { IdeaRow, IdeasResponse, LeaderboardResponse, LeaderboardRow, Result, Slot, StateResponse } from '../../shared/api';
 
 const KEEP_S = 60 * 60 * 24 * 45; // per-day keys expire after 45 days
@@ -62,19 +62,19 @@ export const IDEA_MIN_UPVOTES = 3; // a suggestion needs 3 upvotes (its author's
 
 /**
  * The question for day n. The first time it is needed (the day before, when the subreddit starts answering it), the
- * most-upvoted player suggestion with at least IDEA_MIN_UPVOTES takes the slot; otherwise the built-in bank does.
+ * most-upvoted player suggestion with at least IDEA_MIN_UPVOTES takes the slot; otherwise the next survey question does.
  */
 async function promptFor(n: number): Promise<StoredPrompt> {
   const saved = await redis.hGet('questions', String(n));
   if (saved) return JSON.parse(saved) as StoredPrompt;
-  let pick: StoredPrompt = promptAt(PROMPTS, n);
+  let pick: StoredPrompt = promptAt(SURVEY, n);
   let ideaId: string | null = null;
   const top = await redis.zRange('ideas:rank', 0, 0, { by: 'rank', reverse: true });
   if (top[0] && top[0].score >= IDEA_MIN_UPVOTES) {
     const raw = await redis.hGet('ideas', top[0].member);
     if (raw) {
       const idea = JSON.parse(raw) as Idea;
-      pick = { q: idea.q, o: idea.o, by: idea.by };
+      pick = { q: idea.q, o: idea.o, by: idea.by, src: 'player' };
       ideaId = idea.id;
     }
   }
@@ -179,7 +179,8 @@ export async function buildState(userId: string | undefined, username: string | 
     number: n + 1,
     question: prompt.q,
     questionBy: prompt.by ?? null,
-    isSeedOnly: snap.voters === 0,
+    source: prompt.src === 'player' ? 'player' : 'survey',
+    respondents: prompt.src === 'player' ? 0 : (snap.respondents ?? prompt.n ?? 0),
     voters: snap.voters,
     target: snap.target,
     budget: snap.budget,
@@ -200,7 +201,8 @@ export async function guess(userId: string, username: string, raw: string) {
   const { day, n } = await today();
   const snap = await snapshot(n);
   const extra = Object.fromEntries(snap.ranked.map((r) => [r.k, r.l]));
-  const key = resolveKey(await promptFor(n), raw.slice(0, 40), extra);
+  const prompt = await promptFor(n);
+  const key = resolveKey(prompt, raw.slice(0, 40), extra);
   const label = titleCase(raw.slice(0, 40));
   const game: Game = (await loadGame(n, userId)) ?? { guesses: [], startedAt: Date.now() };
   if (isOver(snap, game.guesses)) return { label, hit: false, rank: null, duplicate: false, close: false, near: null };
@@ -211,7 +213,7 @@ export async function guess(userId: string, username: string, raw: string) {
     return { label: prev?.label ?? label, hit: prev?.hit ?? false, rank: prev?.rank ?? null, duplicate: true, close: false, near: null };
   }
   // a near miss costs nothing, once per guess word
-  if (!next[next.length - 1]!.hit && isClose(snap, game.guesses, key)) {
+  if (!next[next.length - 1]!.hit && isClose(snap, game.guesses, key, prompt)) {
     const seen = await redis.hSetNX(`close:${n}:${userId}`, key, '1');
     await redis.expire(`close:${n}:${userId}`, KEEP_S);
     if (seen) return { label, hit: false, rank: null, duplicate: false, close: true, near: null };

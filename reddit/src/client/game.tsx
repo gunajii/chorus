@@ -39,6 +39,13 @@ const writeFlag = (k: string) => {
   }
 };
 
+/** Where today's answers come from, in one honest sentence. */
+const sourceLine = (s: StateResponse) => {
+  const sub = `${s.voters} ${s.voters === 1 ? 'answer' : 'answers'} from r/${s.subreddit}`;
+  if (s.source === 'player') return s.voters ? `Built from ${sub}, plus the asker’s examples.` : 'Built from the asker’s example answers.';
+  return s.voters ? `Built from a survey of ${s.respondents} people plus ${sub}.` : `Built from a survey of ${s.respondents} people. Answer tomorrow’s question and r/${s.subreddit} counts too.`;
+};
+
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
 // ---------- small pieces ----------
@@ -118,20 +125,23 @@ const HowToPlay = ({ onClose, subreddit }: { onClose: () => void; subreddit: str
       </div>
       <ol className="mt-3 flex flex-col gap-3 text-sm">
         <li>
-          <b className="text-violet-300">1 · Guess the crowd.</b> Find the 5 most popular answers to today’s question. You have 7 guesses. The #1 answer is worth
-          100 points, #5 is worth 20.
+          <b className="text-violet-300">1 · Guess the crowd.</b> Real people answered today’s question. Find their 5 most popular answers in 7
+          guesses. The #1 answer is worth 100 points, #5 is worth 20.
         </li>
         <li>
           <b className="text-violet-300">2 · Close counts.</b> If a guess is nearly right, you’re told and it doesn’t use a guess.
         </li>
         <li>
-          <b className="text-violet-300">3 · Write tomorrow’s puzzle.</b> Answer tomorrow’s question in one word. Tomorrow everyone guesses what r/{subreddit}{' '}
-          said.
+          <b className="text-violet-300">3 · Write tomorrow’s puzzle.</b> Answer tomorrow’s question in one word. Your answer is added to the count, so the more of r/{subreddit}{' '}
+          answers, the more the puzzle is yours.
         </li>
         <li>
           <b className="text-violet-300">4 · Pick the questions.</b> Suggest a question in Ideas. The most-upvoted one becomes a future puzzle.
         </li>
       </ol>
+      <p className="mt-3 text-[11px] leading-snug text-white/45">
+        Starting answers come from ProtoQA (Boratko et al., 2020), a survey of about 100 people per question, CC BY 4.0. Questions lightly reworded.
+      </p>
       <button className="mt-4 w-full rounded-full py-2 font-bold bg-violet-500 hover:bg-violet-400 cursor-pointer" onClick={onClose}>
         Let’s play
       </button>
@@ -413,9 +423,7 @@ export const App = () => {
           <section className="text-center">
             <h1 className="text-2xl font-extrabold leading-tight">{s.question}</h1>
             <p className="mt-1 text-xs text-violet-200">
-              {s.isSeedOnly
-                ? `Day one: these answers come from the Chorus crowd. From tomorrow, they come from r/${s.subreddit}.`
-                : `The top answers from ${s.voters} ${s.voters === 1 ? 'person' : 'people'} in r/${s.subreddit} yesterday, blended with a small starting crowd.`}
+              {sourceLine(s)}
               {s.questionBy ? ` Question by u/${s.questionBy}.` : ''}
             </p>
           </section>

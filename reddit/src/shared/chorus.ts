@@ -1,26 +1,27 @@
 // Chorus game rules: pure functions shared by the server and the tests. No Reddit or Redis code here.
 //
-// The Reddit twist: every day the subreddit answers TOMORROW's question in one word, and tomorrow's puzzle is
-// "guess the top 5 answers r/<sub> gave". The ranking blends the subreddit's votes with a small seed crowd (the
-// web game's weights), so day 1 works and a few votes can't be gamed; the more people vote, the more the
-// answer key is the subreddit's own.
+// Every puzzle starts from real answers: a published survey (ProtoQA: about 100 people per question) or, for a
+// question a player suggested, that player's example answers. Every day the subreddit also answers TOMORROW's
+// question, and those answers are simply added to the count. Percentages are real shares of real people, and the
+// subreddit's say grows as more of it answers.
 
+/** l = label, k = key, w = how many people gave this answer (1 per example for a player's question), a = aliases. */
 export type Option = { l: string; k: string; w: number; a?: string[] };
-export type Prompt = { q: string; o: Option[] };
+/** n = people who answered the survey; src = where the starting answers come from. */
+export type Prompt = { q: string; o: Option[]; id?: string; n?: number; src?: 'survey' | 'player' };
 
 /** Votes for one question: answer key → number of voters, plus the label first typed for new answers. */
 export type VoteTally = { counts: Record<string, number>; labels: Record<string, string>; voters: number };
 
 export type RankedAnswer = { k: string; l: string; pct: number; votes: number; rank: number };
 /** `rest`: the answers just off the board (#6–#10), so a reasonable miss can be told how close it was. */
-export type Snapshot = { ranked: RankedAnswer[]; rest?: RankedAnswer[]; voters: number; target: number; budget: number };
+export type Snapshot = { ranked: RankedAnswer[]; rest?: RankedAnswer[]; voters: number; respondents?: number; target: number; budget: number };
 
 export type Guess = { key: string; label: string; hit: boolean; rank: number | null };
 
 export const TARGET = 5; // answers to find
 export const EXTRA_GUESSES = 2; // budget = target + 2 (as on the web)
-export const PRIOR_K = 10; // with 10 voters the subreddit and the seed count half each; with 40, the seed is 20 %
-export const MIN_SUPPORT = 3; // an answer the seed doesn't know needs 3 different voters…
+export const MIN_SUPPORT = 3; // an answer the survey doesn't have needs 3 different voters…
 export const MIN_SHARE = 0.05; // …and at least 5 % of all voters, so a small group can't plant an answer they know
 export const MAX_ANSWER_LEN = 20;
 
@@ -101,14 +102,18 @@ export function isAcceptableAnswer(raw: string): boolean {
 
 /**
  * A near miss: the guess is within 2 letters of an answer not found yet (both 4+ letters), or one starts with the other
- * ("pepper" / "pepperoni"). The player is told "close" and keeps the guess; the answer itself is never revealed.
+ * ("pepper" / "pepperoni"). Every wording of an answer counts (its key, label and the survey's own wordings, given in
+ * `prompt`). The player is told "close" and keeps the guess; the answer itself is never revealed.
  */
-export function isClose(snap: Snapshot, guesses: Guess[], key: string): boolean {
+export function isClose(snap: Snapshot, guesses: Guess[], key: string, prompt?: Prompt): boolean {
   if (key.length < 4) return false;
   const found = new Set(guesses.filter((g) => g.hit).map((g) => g.key));
+  const near = (form: string) => form.length >= 4 && form !== key && (editDistance(key, form, 2) <= 2 || form.startsWith(key) || key.startsWith(form));
   return snap.ranked.some((r) => {
-    if (found.has(r.k) || r.k === key || r.k.length < 4) return false;
-    return editDistance(key, r.k, 2) <= 2 || r.k.startsWith(key) || key.startsWith(r.k);
+    if (found.has(r.k)) return false;
+    const opt = prompt?.o.find((o) => o.k === r.k);
+    const forms = [r.k, ...(opt ? [norm(opt.l), ...(opt.a ?? [])] : [])];
+    return forms.some(near);
   });
 }
 
@@ -116,7 +121,7 @@ export const MAX_QUESTION_LEN = 90;
 
 /**
  * A question a player suggests: 10–90 characters ending in "?", with 3 to 5 different one-word example answers, most
- * likely first. The examples are its starting crowd; the subreddit's own answers take over once people vote.
+ * likely first. Each example counts as one answer (the suggester's own); the subreddit's answers are added to them.
  */
 export function suggestionToPrompt(question: string, answers: string[]): Prompt | string {
   const q = (question || '').trim().replace(/\s+/g, ' ');
@@ -136,33 +141,37 @@ export function suggestionToPrompt(question: string, answers: string[]): Prompt 
   }
   if (o.length < 3) return 'Give at least 3 different example answers.';
   const list = o.slice(0, 5);
-  list.forEach((x, i) => (x.w = list.length - i)); // 5, 4, 3, 2, 1: the suggester's order
-  return { q, o: list };
+  list.forEach((x) => (x.w = 1)); // each example counts as one answer; ties keep the suggester's order
+  return { q, o: list, src: 'player' };
 }
 
 /**
- * The answer key for a puzzle: seed shares blended with the subreddit's vote shares, weight PRIOR_K / (PRIOR_K + voters)
- * on the seed. Answers the seed doesn't know need MIN_SUPPORT voters and MIN_SHARE of all voters. Ties keep the seed order.
+ * The answer key for a puzzle: the starting answers' counts plus the subreddit's answers, added together.
+ * pct = share of everyone who answered (survey respondents + subreddit voters). An answer the starting set doesn't
+ * have needs MIN_SUPPORT voters and MIN_SHARE of the subreddit's voters. Ties keep the starting order.
  */
 export function buildSnapshot(prompt: Prompt, tally: VoteTally): Snapshot {
-  const seedTotal = prompt.o.reduce((s, o) => s + o.w, 0) || 1;
   const voters = Math.max(0, tally.voters);
-  const alpha = PRIOR_K / (PRIOR_K + voters);
-  const rows = new Map<string, { k: string; l: string; seed: number; votes: number; order: number }>();
-  prompt.o.forEach((o, i) => rows.set(o.k, { k: o.k, l: o.l, seed: o.w / seedTotal, votes: 0, order: i }));
+  const respondents = prompt.n ?? prompt.o.reduce((s, o) => s + o.w, 0);
+  const total = respondents + voters || 1;
+  const rows = new Map<string, { k: string; l: string; count: number; votes: number; order: number }>();
+  prompt.o.forEach((o, i) => rows.set(o.k, { k: o.k, l: o.l, count: o.w, votes: 0, order: i }));
   let extraOrder = prompt.o.length;
   for (const [k, c] of Object.entries(tally.counts)) {
     const r = rows.get(k);
-    if (r) r.votes = c;
-    else if (c >= Math.max(MIN_SUPPORT, Math.ceil(MIN_SHARE * voters))) rows.set(k, { k, l: tally.labels[k] ?? titleCase(k), seed: 0, votes: c, order: extraOrder++ });
+    if (r) {
+      r.votes = c;
+      r.count += c;
+    } else if (c >= Math.max(MIN_SUPPORT, Math.ceil(MIN_SHARE * voters))) {
+      rows.set(k, { k, l: tally.labels[k] ?? titleCase(k), count: c, votes: c, order: extraOrder++ });
+    }
   }
-  const share = (r: { seed: number; votes: number }) => alpha * r.seed + (voters > 0 ? (1 - alpha) * (r.votes / voters) : 0);
-  const sorted = [...rows.values()].sort((a, b) => share(b) - share(a) || b.votes - a.votes || a.order - b.order);
+  const sorted = [...rows.values()].sort((a, b) => b.count - a.count || a.order - b.order);
   const target = Math.min(TARGET, sorted.length);
-  const row = (r: (typeof sorted)[number], rank: number) => ({ k: r.k, l: r.l, pct: Math.round(share(r) * 100), votes: r.votes, rank });
+  const row = (r: (typeof sorted)[number], rank: number) => ({ k: r.k, l: r.l, pct: Math.round((r.count / total) * 100), votes: r.votes, rank });
   const ranked = sorted.slice(0, target).map(row);
   const rest = sorted.slice(target, target + 5).map((r, i) => row(r, target + i)).filter((r) => r.pct > 0);
-  return { ranked, rest, voters, target, budget: target + EXTRA_GUESSES };
+  return { ranked, rest, voters, respondents, target, budget: target + EXTRA_GUESSES };
 }
 
 /** The crowd's #1 answer is worth the most (like Family Feud): 100 / 80 / 60 / 40 / 20. */

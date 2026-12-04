@@ -24,9 +24,9 @@ export const Splash = () => {
       <h1 className="text-2xl font-extrabold leading-tight max-w-md">{s ? s.question : 'Loading today’s question…'}</h1>
       <p className="text-sm text-violet-200 max-w-sm">
         {s
-          ? s.isSeedOnly
-            ? `Guess the crowd’s top ${s.target} answers. From tomorrow, the answers come from r/${s.subreddit}.`
-            : `Guess the top ${s.target} answers r/${s.subreddit} gave yesterday.`
+          ? s.source === 'player'
+            ? `Guess the top ${s.target} answers r/${s.subreddit} gave.`
+            : `Real people answered this. Guess their top ${s.target} answers.`
           : 'Guess the crowd’s top 5 answers.'}
       </p>
       <button
