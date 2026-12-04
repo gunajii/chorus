@@ -342,3 +342,11 @@ export async function removeIdea(username: string | null, id: string): Promise<s
   await redis.hDel('ideas', [id]);
   return null;
 }
+
+/** Testing aid for moderators: move the game to the next puzzle now (the first day moves one day earlier). */
+export async function advanceDay(): Promise<number> {
+  const start = await startDay();
+  const earlier = dayKey(Date.parse(`${start}T00:00:00Z`) - 86_400_000);
+  await redis.hSet('meta', { start: earlier });
+  return (await today()).n + 1;
+}

@@ -25,6 +25,13 @@
         "location": "subreddit",
         "forUserType": "moderator",
         "endpoint": "/internal/menu/post-create"
+      },
+      {
+        "label": "Chorus: start the next day now (testing)",
+        "description": "Moves the game to the next puzzle without waiting until midnight UTC",
+        "location": "subreddit",
+        "forUserType": "moderator",
+        "endpoint": "/internal/menu/next-day"
       }
     ]
   },
@@ -47,7 +54,10 @@
     "redis": true,
     "reddit": {
       "enable": true,
-      "scope": "user"
+      "scope": "user",
+      "asUser": [
+        "SUBMIT_COMMENT"
+      ]
     }
   }
 }

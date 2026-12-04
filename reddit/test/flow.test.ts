@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { context, fake } from './fake/devvit-server';
-import { buildState, ensureTodayPost, guess, ideas, leaderboard, removeIdea, suggest, upvote, vote } from '../src/server/core/game';
+import { advanceDay, buildState, ensureTodayPost, guess, ideas, leaderboard, removeIdea, suggest, upvote, vote } from '../src/server/core/game';
 import { PROMPTS } from '../src/shared/prompts';
 
 const DAY = 86_400_000;
@@ -97,4 +97,13 @@ test('day 2: the subreddit’s answers make the puzzle; the suggestion becomes d
   // Hamster: 4 voters (not in the seed) enters the top answers
   for (const g of ['Hamster', 'Dogs', 'Cats']) assert.equal((await guess('t2_a', 'alice', g)).hit, true, g);
   assert.equal((await buildState('t2_a', 'alice')).streak.cur, 1); // not finished yet today
+});
+
+test('moderator testing aid: start the next day now', async () => {
+  as('t2_a', 'alice');
+  assert.equal(await advanceDay(), 3);
+  const s = await buildState('t2_a', 'alice');
+  assert.equal(s.number, 3);
+  assert.equal(s.question, 'Best snack at the movies?');
+  assert.equal(s.questionBy, 'bob');
 });
