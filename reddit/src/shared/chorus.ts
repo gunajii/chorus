@@ -1,0 +1,171 @@
+// Chorus game rules: pure functions shared by the server and the tests. No Reddit or Redis code here.
+//
+// The Reddit twist: every day the subreddit answers TOMORROW's question in one word, and tomorrow's puzzle is
+// "guess the top 5 answers r/<sub> gave". The ranking blends the subreddit's votes with a small seed crowd (the
+// web game's weights), so day 1 works and a few votes can't be gamed; the more people vote, the more the
+// answer key is the subreddit's own.
+
+export type Option = { l: string; k: string; w: number; a?: string[] };
+export type Prompt = { q: string; o: Option[] };
+
+/** Votes for one question: answer key → number of voters, plus the label first typed for new answers. */
+export type VoteTally = { counts: Record<string, number>; labels: Record<string, string>; voters: number };
+
+export type RankedAnswer = { k: string; l: string; pct: number; votes: number; rank: number };
+export type Snapshot = { ranked: RankedAnswer[]; voters: number; target: number; budget: number };
+
+export type Guess = { key: string; label: string; hit: boolean; rank: number | null };
+
+export const TARGET = 5; // answers to find
+export const EXTRA_GUESSES = 2; // budget = target + 2 (as on the web)
+export const PRIOR_K = 10; // with 10 voters the subreddit and the seed count half each; with 40, the seed is 20 %
+export const MIN_SUPPORT = 3; // an answer the seed doesn't know needs 3 different voters to enter the top 5
+export const MAX_ANSWER_LEN = 20;
+
+const DAY_MS = 86_400_000;
+
+export function norm(s: string): string {
+  return (s || '')
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+export function titleCase(s: string): string {
+  return (s || '').trim().replace(/\w\S*/g, (t) => t.charAt(0).toUpperCase() + t.slice(1).toLowerCase());
+}
+
+/** Levenshtein distance, stopping early once it exceeds `max`. */
+export function editDistance(a: string, b: string, max = 2): number {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      const v = Math.min(prev[j]! + 1, cur[j - 1]! + 1, prev[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+      cur.push(v);
+      if (v < best) best = v;
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length]!;
+}
+
+/**
+ * Map what a player typed to an answer key: exact label/key/alias, then the singular or plural form, then one typo
+ * on words of 6+ letters ("chocolat" → chocolate). Anything else becomes its own key (a new crowd answer).
+ * `extra` holds keys the subreddit invented (from the vote tally), so their plurals and typos match too.
+ */
+export function resolveKey(prompt: Prompt, raw: string, extra: Record<string, string> = {}): string {
+  const n = norm(raw);
+  if (!n) return '';
+  const map = new Map<string, string>();
+  for (const o of prompt.o) {
+    map.set(o.k, o.k);
+    map.set(norm(o.l), o.k);
+    for (const x of o.a ?? []) map.set(norm(x), o.k);
+  }
+  for (const k of Object.keys(extra)) if (!map.has(k)) map.set(k, k);
+  const exact = map.get(n);
+  if (exact) return exact;
+  for (const v of [n.replace(/es$/, ''), n.replace(/s$/, ''), `${n}s`, `${n}es`]) {
+    const hit = map.get(v);
+    if (hit) return hit;
+  }
+  if (n.length >= 6) {
+    let best: string | null = null;
+    for (const [form, k] of map) {
+      if (form.length >= 6 && editDistance(n, form, 1) <= 1) {
+        if (best && best !== k) return n; // ambiguous: don't guess
+        best = k;
+      }
+    }
+    if (best) return best;
+  }
+  return n;
+}
+
+/** A small guard for free-text answers that would be shown to the whole subreddit. */
+const BLOCKED = ['fuck', 'shit', 'cunt', 'nigg', 'fag', 'retard', 'rape', 'nazi', 'hitler', 'kys', 'porn', 'sex', 'dick', 'cock', 'pussy', 'whore', 'slut', 'bitch'];
+export function isAcceptableAnswer(raw: string): boolean {
+  const n = norm(raw);
+  if (!n || n.length > MAX_ANSWER_LEN) return false;
+  if ((raw || '').trim().split(/\s+/).length > 2) return false; // one word (two allowed, e.g. "ice cream")
+  return !BLOCKED.some((b) => n.includes(b));
+}
+
+/**
+ * The answer key for a puzzle: seed shares blended with the subreddit's vote shares, weight PRIOR_K / (PRIOR_K + voters)
+ * on the seed. Answers the seed doesn't know need MIN_SUPPORT voters. Ties keep the seed order.
+ */
+export function buildSnapshot(prompt: Prompt, tally: VoteTally): Snapshot {
+  const seedTotal = prompt.o.reduce((s, o) => s + o.w, 0) || 1;
+  const voters = Math.max(0, tally.voters);
+  const alpha = PRIOR_K / (PRIOR_K + voters);
+  const rows = new Map<string, { k: string; l: string; seed: number; votes: number; order: number }>();
+  prompt.o.forEach((o, i) => rows.set(o.k, { k: o.k, l: o.l, seed: o.w / seedTotal, votes: 0, order: i }));
+  let extraOrder = prompt.o.length;
+  for (const [k, c] of Object.entries(tally.counts)) {
+    const r = rows.get(k);
+    if (r) r.votes = c;
+    else if (c >= MIN_SUPPORT) rows.set(k, { k, l: tally.labels[k] ?? titleCase(k), seed: 0, votes: c, order: extraOrder++ });
+  }
+  const share = (r: { seed: number; votes: number }) => alpha * r.seed + (voters > 0 ? (1 - alpha) * (r.votes / voters) : 0);
+  const sorted = [...rows.values()].sort((a, b) => share(b) - share(a) || b.votes - a.votes || a.order - b.order);
+  const target = Math.min(TARGET, sorted.length);
+  const ranked = sorted.slice(0, target).map((r, rank) => ({ k: r.k, l: r.l, pct: Math.round(share(r) * 100), votes: r.votes, rank }));
+  return { ranked, voters, target, budget: target + EXTRA_GUESSES };
+}
+
+/** The crowd's #1 answer is worth the most (like Family Feud): 100 / 80 / 60 / 40 / 20. */
+export function pointsFor(target: number, rank: number): number {
+  return (target - rank) * 20;
+}
+
+export function scoreOf(snap: Snapshot, guesses: Guess[]): number {
+  return guesses.filter((g) => g.hit && g.rank !== null).reduce((s, g) => s + pointsFor(snap.target, g.rank!), 0);
+}
+
+export function isOver(snap: Snapshot, guesses: Guess[]): boolean {
+  return guesses.filter((g) => g.hit).length >= snap.target || guesses.length >= snap.budget;
+}
+
+/** Apply one guess. Returns null if it repeats an earlier guess (no guess is used up). */
+export function applyGuess(snap: Snapshot, guesses: Guess[], key: string, label: string): Guess[] | null {
+  if (!key || guesses.some((g) => g.key === key)) return null;
+  const r = snap.ranked.find((x) => x.k === key);
+  return [...guesses, { key, label: r ? r.l : label, hit: !!r, rank: r ? r.rank : null }];
+}
+
+/** The emoji line people share: one square per answer slot, in rank order. */
+export function shareGrid(snap: Snapshot, guesses: Guess[]): string {
+  const found = new Set(guesses.filter((g) => g.hit).map((g) => g.key));
+  return snap.ranked.map((r) => (found.has(r.k) ? '🟪' : '⬛')).join('');
+}
+
+// ---- days (UTC) ----
+
+export function dayKey(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+export function dayNumber(startDay: string, day: string): number {
+  return Math.round((Date.parse(`${day}T00:00:00Z`) - Date.parse(`${startDay}T00:00:00Z`)) / DAY_MS);
+}
+export function msToNextDay(ms: number): number {
+  return DAY_MS - (ms % DAY_MS);
+}
+/** Question asked on day n (0-based): cycles through the bank. */
+export function promptAt<T>(bank: T[], n: number): T {
+  return bank[((n % bank.length) + bank.length) % bank.length]!;
+}
+
+/** Streak after finishing `day`: +1 if the last finished day was yesterday, else back to 1. */
+export function nextStreak(prev: { last: string; cur: number; best: number } | null, day: string) {
+  if (prev && prev.last === day) return prev;
+  const yesterday = dayKey(Date.parse(`${day}T00:00:00Z`) - DAY_MS);
+  const cur = prev && prev.last === yesterday ? prev.cur + 1 : 1;
+  return { last: day, cur, best: Math.max(cur, prev?.best ?? 0) };
+}

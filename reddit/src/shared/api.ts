@@ -1,0 +1,38 @@
+// Messages between the post (client) and the server. The server never sends an answer before it is revealed.
+
+export type Slot = { rank: number; revealed: boolean; found: boolean; label?: string; pct?: number; votes?: number };
+
+export type Result = { score: number; found: number; guesses: number; timeMs: number; place: number; players: number; grid: string };
+
+export type StateResponse = {
+  type: 'state';
+  subreddit: string;
+  username: string | null;
+  number: number; // Chorus #N in this subreddit
+  question: string;
+  isSeedOnly: boolean; // day 1: nobody in the subreddit has voted yet
+  voters: number; // subreddit answers behind today's puzzle
+  target: number;
+  budget: number;
+  slots: Slot[];
+  misses: string[];
+  guessesUsed: number;
+  over: boolean;
+  result: Result | null;
+  players: number;
+  streak: { cur: number; best: number };
+  vote: { question: string; mine: string | null; voters: number };
+  nextResetMs: number;
+  /** This post is an older day's post; today's is elsewhere. */
+  stale: { todayPostId: string | null } | null;
+};
+
+export type GuessRequest = { guess: string };
+export type GuessResponse = StateResponse & { last: { label: string; hit: boolean; rank: number | null; duplicate: boolean } };
+
+export type VoteRequest = { answer: string };
+
+export type LeaderboardRow = { place: number; username: string; score: number; timeMs: number };
+export type LeaderboardResponse = { type: 'leaderboard'; rows: LeaderboardRow[]; players: number; me: LeaderboardRow | null };
+
+export type ErrorResponse = { status: 'error'; message: string };

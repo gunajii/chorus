@@ -1,0 +1,26 @@
+import type { ErrorResponse, GuessResponse, LeaderboardResponse, StateResponse } from '../shared/api';
+
+async function call<T>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const data = (await res.json().catch(() => null)) as T | ErrorResponse | null;
+  if (!res.ok || !data) throw new Error((data as ErrorResponse | null)?.message ?? `HTTP ${res.status}`);
+  return data as T;
+}
+
+export const getState = () => call<StateResponse>('/api/state');
+export const sendGuess = (guess: string) => call<GuessResponse>('/api/guess', { guess });
+export const sendVote = (answer: string) => call<StateResponse>('/api/vote', { answer });
+export const getLeaderboard = () => call<LeaderboardResponse>('/api/leaderboard');
+export const commentResult = () => call<{ status: 'ok' }>('/api/share-comment', {});
+
+export function formatTime(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  const m = Math.floor(s / 60);
+  return m ? `${m}m ${s % 60}s` : `${s}s`;
+}
+
+export function formatCountdown(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor((s % 3600) / 60))}:${p(s % 60)}`;
+}
