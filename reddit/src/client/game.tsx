@@ -318,7 +318,11 @@ export const App = () => {
         setFlash({ text: `${last.label} is #${last.rank + 1}! +${pointsFor(r.target, last.rank)}`, tone: 'hit', id });
         if (last.rank === 0 || (r.over && r.result && r.result.found === r.target)) setBurst(id);
       } else {
-        setFlash({ text: `${last.label} isn’t in the top ${r.target}`, tone: 'miss', id });
+        setFlash({
+          text: last.near ? `${last.label} is #${last.near.rank + 1} (${last.near.pct}%), just off the board` : `${last.label} isn’t in the top ${r.target}`,
+          tone: 'miss',
+          id,
+        });
         setShake(id);
       }
       if (last.close) return; // keep the word so it can be corrected

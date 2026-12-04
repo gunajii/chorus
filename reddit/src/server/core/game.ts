@@ -20,6 +20,7 @@ import {
   dayNumber,
   isAcceptableAnswer,
   isClose,
+  offBoard,
   suggestionToPrompt,
   isOver,
   msToNextDay,
@@ -202,18 +203,18 @@ export async function guess(userId: string, username: string, raw: string) {
   const key = resolveKey(await promptFor(n), raw.slice(0, 40), extra);
   const label = titleCase(raw.slice(0, 40));
   const game: Game = (await loadGame(n, userId)) ?? { guesses: [], startedAt: Date.now() };
-  if (isOver(snap, game.guesses)) return { label, hit: false, rank: null, duplicate: false, close: false };
+  if (isOver(snap, game.guesses)) return { label, hit: false, rank: null, duplicate: false, close: false, near: null };
 
   const next = applyGuess(snap, game.guesses, key, label);
   if (!next) {
     const prev = game.guesses.find((g) => g.key === key);
-    return { label: prev?.label ?? label, hit: prev?.hit ?? false, rank: prev?.rank ?? null, duplicate: true, close: false };
+    return { label: prev?.label ?? label, hit: prev?.hit ?? false, rank: prev?.rank ?? null, duplicate: true, close: false, near: null };
   }
   // a near miss costs nothing, once per guess word
   if (!next[next.length - 1]!.hit && isClose(snap, game.guesses, key)) {
     const seen = await redis.hSetNX(`close:${n}:${userId}`, key, '1');
     await redis.expire(`close:${n}:${userId}`, KEEP_S);
-    if (seen) return { label, hit: false, rank: null, duplicate: false, close: true };
+    if (seen) return { label, hit: false, rank: null, duplicate: false, close: true, near: null };
   }
   game.guesses = next;
   const last = next[next.length - 1]!;
@@ -226,7 +227,7 @@ export async function guess(userId: string, username: string, raw: string) {
     await redis.hSet('streak', { [userId]: JSON.stringify(nextStreak(await readStreak(userId), day)) });
   }
   await saveGame(n, userId, game);
-  return { label: last.label, hit: last.hit, rank: last.rank, duplicate: false, close: false };
+  return { label: last.label, hit: last.hit, rank: last.rank, duplicate: false, close: false, near: last.hit ? null : offBoard(snap, key) };
 }
 
 /** One answer per person for tomorrow's question. Returns an error message, or null when saved. */

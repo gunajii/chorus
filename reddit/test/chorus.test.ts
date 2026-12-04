@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyGuess, buildSnapshot, isClose, suggestionToPrompt, dayNumber, isAcceptableAnswer, isOver, nextStreak, resolveKey, scoreOf, shareGrid, type Prompt } from '../src/shared/chorus.ts';
+import { applyGuess, buildSnapshot, offBoard, isClose, suggestionToPrompt, dayNumber, isAcceptableAnswer, isOver, nextStreak, resolveKey, scoreOf, shareGrid, type Prompt } from '../src/shared/chorus.ts';
 import { PROMPTS } from '../src/shared/prompts.ts';
 
 const pizza: Prompt = PROMPTS[0]!; // pepperoni 30, cheese 22, mushroom 16, chicken 14, onion 9, pineapple 9
@@ -88,4 +88,11 @@ test('player-suggested questions are checked', () => {
   assert.equal(typeof suggestionToPrompt('Best snack at the movies', ['a1', 'b2', 'c3']), 'string'); // no "?"
   assert.equal(typeof suggestionToPrompt('Best snack at the movies?', ['Popcorn', 'Nachos']), 'string'); // too few
   assert.equal(typeof suggestionToPrompt('Best snack at the movies?', ['Popcorn', 'Nachos', 'shit']), 'string');
+});
+
+test('a miss just off the board says where it ranked', () => {
+  const s = buildSnapshot(pizza, none);
+  assert.deepEqual(offBoard(s, 'pineapple'), { rank: 5, pct: 9 }); // shown as #6
+  assert.equal(offBoard(s, 'olive'), null);
+  assert.equal(offBoard({ ...s, rest: undefined }, 'pineapple'), null); // snapshots saved before this change
 });

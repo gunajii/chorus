@@ -12,7 +12,8 @@ export type Prompt = { q: string; o: Option[] };
 export type VoteTally = { counts: Record<string, number>; labels: Record<string, string>; voters: number };
 
 export type RankedAnswer = { k: string; l: string; pct: number; votes: number; rank: number };
-export type Snapshot = { ranked: RankedAnswer[]; voters: number; target: number; budget: number };
+/** `rest`: the answers just off the board (#6–#10), so a reasonable miss can be told how close it was. */
+export type Snapshot = { ranked: RankedAnswer[]; rest?: RankedAnswer[]; voters: number; target: number; budget: number };
 
 export type Guess = { key: string; label: string; hit: boolean; rank: number | null };
 
@@ -157,8 +158,10 @@ export function buildSnapshot(prompt: Prompt, tally: VoteTally): Snapshot {
   const share = (r: { seed: number; votes: number }) => alpha * r.seed + (voters > 0 ? (1 - alpha) * (r.votes / voters) : 0);
   const sorted = [...rows.values()].sort((a, b) => share(b) - share(a) || b.votes - a.votes || a.order - b.order);
   const target = Math.min(TARGET, sorted.length);
-  const ranked = sorted.slice(0, target).map((r, rank) => ({ k: r.k, l: r.l, pct: Math.round(share(r) * 100), votes: r.votes, rank }));
-  return { ranked, voters, target, budget: target + EXTRA_GUESSES };
+  const row = (r: (typeof sorted)[number], rank: number) => ({ k: r.k, l: r.l, pct: Math.round(share(r) * 100), votes: r.votes, rank });
+  const ranked = sorted.slice(0, target).map(row);
+  const rest = sorted.slice(target, target + 5).map((r, i) => row(r, target + i)).filter((r) => r.pct > 0);
+  return { ranked, rest, voters, target, budget: target + EXTRA_GUESSES };
 }
 
 /** The crowd's #1 answer is worth the most (like Family Feud): 100 / 80 / 60 / 40 / 20. */
@@ -209,4 +212,10 @@ export function nextStreak(prev: { last: string; cur: number; best: number } | n
   const yesterday = dayKey(Date.parse(`${day}T00:00:00Z`) - DAY_MS);
   const cur = prev && prev.last === yesterday ? prev.cur + 1 : 1;
   return { last: day, cur, best: Math.max(cur, prev?.best ?? 0) };
+}
+
+/** For a miss: the answer's place just off the board (#6–#10) and its share, or null. */
+export function offBoard(snap: Snapshot, key: string): { rank: number; pct: number } | null {
+  const r = (snap.rest ?? []).find((x) => x.k === key);
+  return r ? { rank: r.rank, pct: r.pct } : null;
 }

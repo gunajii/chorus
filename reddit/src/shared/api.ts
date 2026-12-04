@@ -29,7 +29,7 @@ export type StateResponse = {
 };
 
 export type GuessRequest = { guess: string };
-export type GuessResponse = StateResponse & { last: { label: string; hit: boolean; rank: number | null; duplicate: boolean; close: boolean } };
+export type GuessResponse = StateResponse & { last: { label: string; hit: boolean; rank: number | null; duplicate: boolean; close: boolean; near: { rank: number; pct: number } | null } };
 
 export type VoteRequest = { answer: string };
 
