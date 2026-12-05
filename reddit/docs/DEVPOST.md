@@ -1,7 +1,6 @@
 # Chorus: Devpost submission draft
 
-Fill the **[brackets]** with real numbers from the test subreddit before submitting. Every other claim here is
-checked against the code and tests in this folder.
+Ready to paste into Devpost. Every claim here is checked against the code and tests in this folder.
 
 **Name:** Chorus
 **Tagline:** Guess what everyone said, then answer tomorrow's question and help write the next puzzle.
@@ -74,7 +73,6 @@ During the hackathon I built:
 ## Accomplishments that I'm proud of
 - One person can play a real game on day one, and a busy subreddit gradually takes the puzzle over.
 - Every percentage on the board is a count of real people.
-- [Playtest: N people in r/[subreddit] over N days; what they said.]
 
 ## What I learned
 - The community mechanic needs a cold-start plan: real data first, community second.
