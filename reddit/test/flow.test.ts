@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { context, fake } from './fake/devvit-server';
 import { advanceDay, buildState, ensureTodayPost, guess, ideas, leaderboard, removeIdea, suggest, upvote, vote } from '../src/server/core/game';
-import { SURVEY } from '../src/shared/survey';
+import { DAILY } from '../src/shared/survey';
 
 const DAY = 86_400_000;
 let now = Date.parse('2026-12-05T10:00:00Z');
@@ -18,7 +18,7 @@ test('day 1: a survey question, guessing, close calls, answering tomorrow’s qu
   const post = await ensureTodayPost();
   assert.equal(post.created, true);
   assert.equal((await ensureTodayPost()).created, false); // once a day
-  assert.equal(fake.posts[0]!.title.startsWith(`Chorus #1: ${SURVEY[0]!.q}`), true);
+  assert.equal(fake.posts[0]!.title.startsWith(`Chorus #1: ${DAILY[0]!.q}`), true);
 
   let s = await buildState('t2_a', 'alice');
   assert.equal(s.number, 1);
@@ -27,30 +27,30 @@ test('day 1: a survey question, guessing, close calls, answering tomorrow’s qu
   assert.equal(s.voters, 0);
   assert.ok(s.slots.every((x) => !x.revealed && x.label === undefined)); // no answers leak
 
-  assert.equal((await guess('t2_a', 'alice', 'misbehavior')).hit, true); // a survey wording of "Misbehaving"
-  assert.equal((await guess('t2_a', 'alice', 'fights')).hit, true);
-  const close = await guess('t2_a', 'alice', 'sicc');
-  assert.equal(close.close, true); // one letter from "sick", a survey wording of "Sick or hurt"
+  assert.equal((await guess('t2_a', 'alice', 'kangaroos')).hit, true);
+  assert.equal((await guess('t2_a', 'alice', 'toad')).hit, true); // a survey wording of "Frog"
+  const close = await guess('t2_a', 'alice', 'rabit');
+  assert.equal(close.close, true); // one letter from "rabbit"
   s = await buildState('t2_a', 'alice');
   assert.equal(s.guessesUsed, 2); // the close call cost nothing
 
   // tomorrow's question is the next survey question; answers are added to its count
-  assert.equal(s.vote.question, SURVEY[1]!.q);
-  assert.equal(await vote('t2_a', 'Shower'), null);
-  assert.match((await vote('t2_a', 'Pray'))!, /already/);
-  for (const [i, a] of ['pray', 'Pray', 'pray', 'praying', 'pray', 'pray', 'pray', 'breakfast'].entries()) {
+  assert.equal(s.vote.question, DAILY[1]!.q);
+  assert.equal(await vote('t2_a', 'Talk'), null);
+  assert.match((await vote('t2_a', 'Phone'))!, /already/);
+  for (const [i, a] of ['phone', 'Phone', 'cellphone', 'phones', 'check phone', 'phone', 'phone', 'floss'].entries()) {
     as(`t2_v${i}`, `voter${i}`);
     assert.equal(await vote(`t2_v${i}`, a), null);
   }
   assert.match((await vote('t2_v9', 'this is a sentence'))!, /One word/);
   s = await buildState('t2_a', 'alice');
   assert.equal(s.vote.voters, 9);
-  assert.equal(s.vote.mine, 'Shower');
+  assert.equal(s.vote.mine, 'Talk');
 });
 
 test('finishing: score, leaderboard, streak', async () => {
   as('t2_a', 'alice');
-  for (const g of ['bad grades', 'skipping class', 'sick', 'zzz1', 'zzz2']) await guess('t2_a', 'alice', g);
+  for (const g of ['bunny', 'cricket', 'fence']) await guess('t2_a', 'alice', g);
   const s = await buildState('t2_a', 'alice');
   assert.equal(s.over, true);
   assert.equal(s.result!.found, 5);
@@ -89,18 +89,19 @@ test('day 2: survey + the subreddit’s answers; the suggestion becomes day 3', 
   as('t2_a', 'alice');
   const s = await buildState('t2_a', 'alice');
   assert.equal(s.number, 2);
-  assert.equal(s.question, SURVEY[1]!.q);
+  assert.equal(s.question, DAILY[1]!.q);
   assert.equal(s.voters, 9);
   assert.equal(s.respondents, 100);
   assert.equal(s.vote.question, 'Best snack at the movies?'); // 3 upvotes: takes the next open day
   assert.equal(s.vote.by, 'bob');
   assert.equal((await ideas('t2_a', 'alice')).rows.length, 0);
-  // "Pray" was not on the survey board (one person said it); 6 subreddit answers ("praying" counts separately) beat
-  // "Brush hair" (5 survey answers) and put it on the board as #5
-  for (const g of ['shower', 'breakfast', 'pray']) assert.equal((await guess('t2_a', 'alice', g)).hit, true, g);
+  // "Phone" had 6 survey answers (#6, off the board); 7 more from the subreddit (13 of 109) put it on the board at #4,
+  // pushing "Get nervous" (9) off
+  for (const g of ['open mouth', 'close eyes', 'phone']) assert.equal((await guess('t2_a', 'alice', g)).hit, true, g);
   const after = await buildState('t2_a', 'alice');
-  const pray = after.slots.find((x) => x.label === 'Pray')!;
-  assert.deepEqual([pray.rank, pray.votes, pray.pct], [4, 6, 6]); // 6 of 109 people
+  const phone = after.slots.find((x) => x.label === 'Phone')!;
+  assert.deepEqual([phone.rank, phone.votes, phone.pct], [3, 7, 12]);
+  assert.ok(!after.slots.some((x) => x.revealed && x.label === 'Get nervous'));
 });
 
 test('moderator testing aid: start the next day now', async () => {
@@ -124,8 +125,8 @@ test('practice: an earlier day can be played, and never counts', async () => {
   let s = await buildState('t2_e', 'erin', day0);
   assert.equal(s.practice, true);
   assert.equal(s.number, 1);
-  assert.equal(s.question, SURVEY[0]!.q);
-  for (const g of ['misbehaving', 'fight', 'sick', 'bad grades', 'skipping class']) await guess('t2_e', 'erin', g, day0);
+  assert.equal(s.question, DAILY[0]!.q);
+  for (const g of ['kangaroo', 'frog', 'rabbit', 'grasshopper', 'fence']) await guess('t2_e', 'erin', g, day0);
   s = await buildState('t2_e', 'erin', day0);
   assert.equal(s.over, true);
   assert.equal(s.result!.score, 300);
@@ -162,7 +163,7 @@ test('moderators can schedule a question; it takes the next open day', async () 
   assert.equal(next.q, 'Best season of the year?');
 });
 
-test('Fast Money: five survey questions, 25 seconds, matched against another player', async () => {
+test('Fast Money: five survey questions, 30 seconds, matched against another player', async () => {
   const { fastStart, fastFinish, fastState } = await import('../src/server/core/fast');
   as('t2_a', 'alice');
   let st = await fastStart('t2_a');
@@ -200,7 +201,7 @@ test('Fast Money: five survey questions, 25 seconds, matched against another pla
   // too late: the answers don't count
   as('t2_c', 'carol');
   await fastStart('t2_c');
-  now += 31_000;
+  now += 36_000; // past 30 s + 5 s grace
   const late = await fastFinish('t2_c', 'carol', tops);
   assert.ok(typeof late !== 'string');
   assert.equal(late.result!.late, true);

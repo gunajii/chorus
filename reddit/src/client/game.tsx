@@ -610,7 +610,7 @@ export const App = () => {
           {s.over && !s.practice && (
             <button onClick={() => setTab('fast')} className="pop rounded-2xl border border-amber-300/40 bg-amber-400/10 px-4 py-3 text-left cursor-pointer hover:bg-amber-400/15">
               <span className="block font-extrabold text-amber-100">⚡ Fast Money</span>
-              <span className="block text-sm text-white/70">5 questions, 25 seconds, then face another player’s answers.</span>
+              <span className="block text-sm text-white/70">5 questions, 30 seconds, then face another player’s answers.</span>
             </button>
           )}
 

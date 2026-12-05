@@ -1,4 +1,4 @@
-// Fast Money: five survey questions, 25 seconds, each answer worth as many points as people who gave it in the survey.
+// Fast Money: five survey questions, 30 seconds, each answer worth as many points as people who gave it in the survey.
 // Then you're matched against another player's run from the same day, Family Feud style, and see both side by side.
 //
 //   fast:q:<n>               the day's five questions (JSON), fixed the first time they are needed

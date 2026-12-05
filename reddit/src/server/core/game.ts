@@ -38,7 +38,7 @@ import {
   type Snapshot,
   type VoteTally,
 } from '../../shared/chorus';
-import { SURVEY } from '../../shared/survey';
+import { DAILY } from '../../shared/survey';
 import type { ArchiveDay, ArchiveResponse, IdeaRow, IdeasResponse, LeaderboardResponse, LeaderboardRow, Result, Slot, StateResponse } from '../../shared/api';
 
 const KEEP_S = 60 * 60 * 24 * 45; // per-day keys expire after 45 days
@@ -66,12 +66,12 @@ export const IDEA_MIN_UPVOTES = 3; // a suggestion needs 3 upvotes (its author's
 /**
  * The question for day n. The first time it is needed (the day before, when the subreddit starts answering it), the
  * first question a moderator queued takes the slot, then the most-upvoted player suggestion with at least
- * IDEA_MIN_UPVOTES, otherwise the next survey question.
+ * IDEA_MIN_UPVOTES, otherwise the next daily survey question.
  */
 export async function promptFor(n: number): Promise<StoredPrompt> {
   const saved = await redis.hGet('questions', String(n));
   if (saved) return JSON.parse(saved) as StoredPrompt;
-  let pick: StoredPrompt = promptAt(SURVEY, n);
+  let pick: StoredPrompt = promptAt(DAILY, n);
   let ideaId: string | null = null;
   let queuedId: string | null = null;
   const queued = await redis.zRange('queue', 0, 0, { by: 'rank' });

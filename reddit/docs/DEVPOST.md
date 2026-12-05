@@ -24,7 +24,7 @@ from the subreddit itself.
 - **Players choose the questions:** anyone can suggest a question with 3–5 example answers and upvote others'. The top
   suggestion with 3+ upvotes becomes the next open puzzle, credited "Suggested by u/name". Moderators can remove
   suggestions.
-- **⚡ Fast Money:** Family Feud's bonus round. Five questions, 25 seconds; each answer scores as many points as survey
+- **⚡ Fast Money:** Family Feud's bonus round. Five questions, 30 seconds; each answer scores as many points as survey
   respondents who said the same. Then you face another player's run, side by side, and keep a win/loss record.
 - **Practice and stats:** replay earlier puzzles (never counted), personal stats and an all-time leaderboard.
 - **Yesterday's results:** each new daily post gets a pinned comment with yesterday's board and top scorers.
@@ -43,9 +43,10 @@ from the subreddit itself.
   subreddit's answers to enter the board, so a few friends can't plant an answer they know.
 - **The survey data:** a build script (`tools/build-survey.py`) turns ProtoQA's crowdsourced questions into puzzles. I
   kept 36 of 51 questions, dropped those with offensive or sensitive answer groups, labelled each answer group, and left
-  every count unchanged. All of the researchers' wordings in a group count as matches, so typing "watchman" finds
+  every count unchanged. 27 are hard enough for a daily puzzle (7+ answer groups, no answer above 45 %); the 9 easier
+  ones go to Fast Money. All of the researchers' wordings in a group count as matches, so typing "watchman" finds
   "Security guard".
-- **Tests:** 23 automated tests, including the whole daily loop (posting, guessing, answering, leaderboard,
+- **Tests:** 24 automated tests, including the whole daily loop (posting, guessing, answering, leaderboard,
   suggestions, moderator removal, day two built from the subreddit's answers) run against the real server code with
   Redis and Reddit faked in memory.
 

@@ -6,7 +6,7 @@ import { finishFast, getFast, getFastTop, startFast } from './api';
 
 const errText = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
-/** Family Feud's bonus round: five survey questions, 25 seconds, then you face another player's answers. */
+/** Family Feud's bonus round: five survey questions, 30 seconds, then you face another player's answers. */
 export const FastMoney = ({ needLogin, onWin }: { needLogin: () => boolean; onWin: () => void }) => {
   const [st, setSt] = useState<FastState | null>(null);
   const [answers, setAnswers] = useState<string[]>([]);

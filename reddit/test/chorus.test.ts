@@ -15,10 +15,11 @@ import {
   shareGrid,
   suggestionToPrompt,
   fastScore,
+  isDailyWorthy,
   pickFastQuestions,
   type Prompt,
 } from '../src/shared/chorus.ts';
-import { SURVEY } from '../src/shared/survey.ts';
+import { DAILY, SURVEY } from '../src/shared/survey.ts';
 
 // A fixture shaped like a survey question: 100 respondents.
 const pizza: Prompt = {
@@ -153,14 +154,23 @@ test('Fast Money: an answer scores the number of survey people who gave it', () 
   assert.equal(fastScore(night, 'watchman').points, night.o[0]!.w);
 });
 
-test('Fast Money questions: earlier survey days first, the same for everyone, topped up from the end of the bank', () => {
-  const few = pickFastQuestions(SURVEY.slice(0, 2), SURVEY, 2);
-  assert.equal(few.length, 5);
-  assert.deepEqual(few.slice(2).map((p) => p.q), [SURVEY[35]!.q, SURVEY[34]!.q, SURVEY[33]!.q]);
-  const a = pickFastQuestions(SURVEY.slice(0, 20), SURVEY, 20);
-  assert.deepEqual(a, pickFastQuestions(SURVEY.slice(0, 20), SURVEY, 20));
-  assert.ok(a.every((p) => SURVEY.slice(0, 20).includes(p)));
-  assert.equal(new Set(a.map((p) => p.q)).size, 5);
+test('daily puzzles need 7+ answer groups and no answer above 45 %; the easy ones are Fast Money only', () => {
+  assert.equal(DAILY.length, 27);
+  assert.ok(DAILY.every(isDailyWorthy));
+  assert.equal(DAILY[0]!.q, 'Name something that jumps.');
+  const cake = SURVEY.find((p) => p.id === 'r1q6')!; // Cake 75 %, 4 groups
+  assert.ok(!isDailyWorthy(cake) && !DAILY.includes(cake));
+});
+
+test('Fast Money questions: easy survey questions and earlier days, the same for everyone, never a daily to come', () => {
+  const easy = SURVEY.filter((p) => !isDailyWorthy(p));
+  const day0 = pickFastQuestions([], SURVEY, 0);
+  assert.equal(day0.length, 5);
+  assert.ok(day0.every((p) => easy.includes(p)));
+  assert.deepEqual(day0, pickFastQuestions([], SURVEY, 0));
+  const later = pickFastQuestions(DAILY.slice(0, 20), SURVEY, 20);
+  assert.ok(later.every((p) => easy.includes(p) || DAILY.slice(0, 20).includes(p)));
+  assert.equal(new Set(later.map((p) => p.q)).size, 5);
   const player = { q: 'Best snack?', o: [], src: 'player' as const };
-  assert.ok(!pickFastQuestions([player, ...SURVEY.slice(0, 6)], SURVEY, 7).includes(player)); // survey questions only
+  assert.ok(!pickFastQuestions([player], SURVEY, 7).includes(player)); // survey questions only
 });

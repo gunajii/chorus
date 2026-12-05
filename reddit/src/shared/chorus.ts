@@ -233,7 +233,7 @@ export function offBoard(snap: Snapshot, key: string): { rank: number; pct: numb
 // ---- Fast Money (Family Feud's bonus round) ----
 
 export const FAST_QUESTIONS = 5;
-export const FAST_SECONDS = 25;
+export const FAST_SECONDS = 30;
 export const FAST_GRACE_MS = 5_000; // network slack before a run counts as late
 export const FAST_TARGET = 200; // Family Feud's Fast Money goal, for two players together
 
@@ -244,19 +244,27 @@ export function fastScore(prompt: Prompt, raw: string): { key: string; label: st
   return { key, label: opt ? opt.l : titleCase((raw || '').trim()), points: opt ? opt.w : 0 };
 }
 
+// ---- which survey questions make a good daily puzzle ----
+
+export const DAILY_MIN_GROUPS = 7;
+export const DAILY_MAX_TOP = 0.45;
 /**
- * The day's Fast Money questions: survey questions from earlier days (already revealed, so nothing spoils a future
- * puzzle), chosen by a seeded shuffle so everyone gets the same five. Until there are five earlier days, the end of
- * the bank fills in (those days are a month away).
+ * A daily puzzle needs room to think: at least 7 answer groups (so the board doesn't fill itself) and no answer above
+ * 45 % (so it isn't one obvious answer plus scraps). The rest are easy, which suits Fast Money's speed round.
+ */
+export function isDailyWorthy(p: Prompt): boolean {
+  const n = p.n ?? p.o.reduce((s, o) => s + o.w, 0);
+  return p.o.length >= DAILY_MIN_GROUPS && (p.o[0]?.w ?? 0) / (n || 1) <= DAILY_MAX_TOP;
+}
+
+/**
+ * The day's Fast Money questions, the same five for everyone (seeded shuffle): the easy survey questions that are never
+ * a daily puzzle, plus survey questions from earlier days (already revealed), so Fast Money never spoils a puzzle to come.
  */
 export function pickFastQuestions<T extends Prompt>(earlier: T[], bank: T[], n: number): T[] {
-  const pool = earlier.filter((p) => p.src === 'survey');
+  const pool = [...bank.filter((p) => !isDailyWorthy(p)), ...earlier.filter((p) => p.src === 'survey')].filter((p, i, a) => a.findIndex((x) => x.q === p.q) === i);
   let x = (n + 1) * 2654435761 % 2147483647 || 1;
   const rnd = () => (x = (x * 48271) % 2147483647) / 2147483647;
   const shuffled = pool.map((p) => ({ p, r: rnd() })).sort((a, b) => a.r - b.r).map((e) => e.p);
-  const out = shuffled.slice(0, FAST_QUESTIONS);
-  for (let i = bank.length - 1; out.length < FAST_QUESTIONS && i >= 0; i--) {
-    if (!out.some((p) => p.q === bank[i]!.q)) out.push(bank[i]!);
-  }
-  return out;
+  return shuffled.slice(0, FAST_QUESTIONS);
 }

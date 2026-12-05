@@ -47,6 +47,14 @@ KEEP = {
  'r2q47': ("Name something you might break on purpose.", {0:'Glass',1:'Paper',2:'Eggs',3:'Pencil',4:'Vase',5:'Cookie',6:'Mirror',7:'Phone'}),
  'r2q49': ("Name a place you might have a long chat with someone who works there.", {0:'Bar',1:'Doctor',2:'Bank',3:'Park',4:'Office',5:'Store',6:'Cinema'}),
 }
+DAILY_TAIL = '''
+/** The daily puzzles, in the order they run: the most fun first. Questions not listed run after these. */
+const DAILY_ORDER = ['r2q19', 'r2q27', 'r2q23', 'r2q47', 'r1q14', 'r2q25', 'r2q31', 'r1q8', 'r2q40', 'r2q3', 'r2q46', 'r1q20', 'r2q12', 'r2q7'];
+export const DAILY: Prompt[] = SURVEY.filter(isDailyWorthy).sort((a, b) => {
+  const ia = DAILY_ORDER.indexOf(a.id!), ib = DAILY_ORDER.indexOf(b.id!);
+  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+});
+'''
 STOP = set('a an the to of for and or with in on at by my your his her their our its be is are was were it this that they them he she we you i not do does did have has get got go take make from into out up as so very more most some any all one'.split())
 
 def norm(s):
@@ -95,10 +103,11 @@ with open('src/shared/survey.ts', 'w') as f:
     f.write('// Questions and answer counts from ProtoQA (Boratko et al., 2020), crowdsourced set: about 100 US English speakers\n')
     f.write('// answered each question in 2018–19 and the researchers grouped the answers. CC BY 4.0,\n')
     f.write('// https://github.com/iesl/protoqa-data. Questions are lightly reworded; answer groups carry short labels; counts unchanged.\n')
-    f.write("import type { Prompt } from './chorus';\n\n")
+    f.write("import { isDailyWorthy, type Prompt } from './chorus';\n\n")
     f.write('export const SURVEY: Prompt[] = [\n')
     for o in out:
         f.write('  ' + json.dumps({'id': o['id'], 'q': o['q'], 'n': o['n'], 'src': 'survey', 'o': o['o']}, ensure_ascii=False) + ',\n')
     f.write('];\n')
+    f.write(DAILY_TAIL)
 print(len(out), 'questions')
 for o in out: print(o['id'], o['n'], [(x['l'], x['w']) for x in o['o']][:6])

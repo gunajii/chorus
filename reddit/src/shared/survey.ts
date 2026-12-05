@@ -2,7 +2,7 @@
 // Questions and answer counts from ProtoQA (Boratko et al., 2020), crowdsourced set: about 100 US English speakers
 // answered each question in 2018–19 and the researchers grouped the answers. CC BY 4.0,
 // https://github.com/iesl/protoqa-data. Questions are lightly reworded; answer groups carry short labels; counts unchanged.
-import type { Prompt } from './chorus';
+import { isDailyWorthy, type Prompt } from './chorus';
 
 export const SURVEY: Prompt[] = [
   {"id": "r1q2", "q": "Name a reason you might get called to your kid's school.", "n": 100, "src": "survey", "o": [{"l": "Misbehaving", "k": "misbehaving", "w": 33, "a": ["antics", "badbehavior", "badbehaviour", "badcharacter", "badcorporation", "behavior", "bullying", "conduct", "disobedience", "hebehavedbadly", "indiscipline", "lacksofregulations", "misbehave", "misbehavior", "probleminclasses", "ticket", "trouble"]}, {"l": "A fight", "k": "afight", "w": 30, "a": ["anargument", "fight", "fighting", "fights", "foranargument", "forhittinganotherchild", "hittinganotherchild", "party", "theywerefighting"]}, {"l": "Sick or hurt", "k": "sickorhurt", "w": 16, "a": ["accident", "anemergency", "disease", "diseaseandfights", "diseased", "emergency", "gothurt", "hurt", "injury", "sick", "theyaresick"]}, {"l": "Bad grades", "k": "badgrades", "w": 6, "a": ["ratings", "study"]}, {"l": "Skipping class", "k": "skippingclass", "w": 6, "a": ["absence", "class", "doesntgotoschool", "formissingclass", "missingclass", "skipping", "theydontattendclasses", "theyleftthebreakfast", "theymissaclass"]}, {"l": "Good grades", "k": "goodgrades", "w": 2, "a": ["congratulateme", "good"]}]},
@@ -42,3 +42,10 @@ export const SURVEY: Prompt[] = [
   {"id": "r2q47", "q": "Name something you might break on purpose.", "n": 100, "src": "survey", "o": [{"l": "Glass", "k": "glass", "w": 40, "a": ["acup", "adish", "aglass", "aplate", "bottle", "crockery", "cup", "dish", "emergencyglass", "glassplate", "plate", "woodenchopsticks"]}, {"l": "Paper", "k": "paper", "w": 8, "a": ["aletter", "envelope", "letter", "papersheet"]}, {"l": "Eggs", "k": "eggs", "w": 6, "a": []}, {"l": "Pencil", "k": "pencil", "w": 6, "a": []}, {"l": "Vase", "k": "vase", "w": 6, "a": ["flowervase", "jars"]}, {"l": "Cookie", "k": "cookie", "w": 5, "a": ["spaghetti"]}, {"l": "Mirror", "k": "mirror", "w": 4, "a": ["amirror"]}, {"l": "Phone", "k": "phone", "w": 4, "a": ["cellphone"]}]},
   {"id": "r2q49", "q": "Name a place you might have a long chat with someone who works there.", "n": 99, "src": "survey", "o": [{"l": "Bar", "k": "bar", "w": 31, "a": ["abar", "cafe", "cafes", "cafeteria", "coffee", "coffeeshop", "diningroom", "inabar", "inthedisco", "kfc", "mcdonald", "mcdonalds", "nightclub", "pub", "restaurant"]}, {"l": "Doctor", "k": "doctor", "w": 14, "a": ["counselor", "doctoroffice", "hospital", "psychiatrichospital", "psychologist", "therapist"]}, {"l": "Bank", "k": "bank", "w": 12, "a": ["abank", "thebank"]}, {"l": "Park", "k": "park", "w": 10, "a": ["amusementpark", "beach", "forest", "garden", "square"]}, {"l": "Office", "k": "office", "w": 9, "a": ["google", "humanresources", "insurancecompanies", "nasa", "theoffice"]}, {"l": "Store", "k": "store", "w": 7, "a": ["centermall", "clothingstore", "clothstore", "mall", "supermarket", "walmart"]}, {"l": "Cinema", "k": "cinema", "w": 3, "a": ["cine", "movietheater", "theater"]}]},
 ];
+
+/** The daily puzzles, in the order they run: the most fun first. Questions not listed run after these. */
+const DAILY_ORDER = ['r2q19', 'r2q27', 'r2q23', 'r2q47', 'r1q14', 'r2q25', 'r2q31', 'r1q8', 'r2q40', 'r2q3', 'r2q46', 'r1q20', 'r2q12', 'r2q7'];
+export const DAILY: Prompt[] = SURVEY.filter(isDailyWorthy).sort((a, b) => {
+  const ia = DAILY_ORDER.indexOf(a.id!), ib = DAILY_ORDER.indexOf(b.id!);
+  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+});
