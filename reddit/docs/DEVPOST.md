@@ -80,7 +80,7 @@ During the hackathon I built:
 
 ## What's next
 - More survey questions, and questions written by the community.
-- An archive of past puzzles, and weekly leaderboards.
+- Weekly leaderboards and Fast Money tournaments between subreddits.
 
 ## Credits
 Survey data: ProtoQA, Boratko et al. (EMNLP 2020), https://github.com/iesl/protoqa-data, CC BY 4.0. Questions lightly
